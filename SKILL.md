@@ -1,27 +1,49 @@
 ---
 name: bidding-report
-description: Use for generating a professional bidding/tender big-data report (标讯大数据报告) from the HandaaS bidding MCP — covering 中标统计、招标统计、采购统计、拟建项目、招投标参与明细、招投标市场检索. Trigger when users ask for “标讯大数据报告”, “标讯分析报告”, “查一家公司的招投标”, “中标统计”, “招标统计”, “采购统计”, “拟建项目”, “招投标市场检索”, “投标机会”, or “采购分析”. Infer the canonical enterprise name (auto-fuzzy-completing a keyword) or market-search keywords/filters, pick the right MCP tools, and produce HTML + Markdown + JSON reports automatically. MCP 服务名称触发词：标讯项目动态。
+description: Use for generating bidding/tender opportunity mining deliverables (招投标项目机会挖掘) from the HandaaS bidding MCP — producing a 5-sheet CRM opportunity workbook (.xlsx), interactive opportunity radar cockpit (.html), IM quick brief (.md), and standard audited reports (HTML/MD/JSON). Trigger when users ask for “招投标项目机会挖掘”, “标讯机会”, “找投标机会”, “定期复购商机”, “标讯大数据报告”, “中标统计”, “招标统计”, “采购统计”, “拟建项目”, or “招投标市场检索”. Infer the canonical enterprise name (auto-fuzzy-completing a keyword) or market-search/opportunity filters, runtime-probe expanded MCP tools when requested, and generate CRM deliverables automatically. MCP 服务名称触发词：标讯项目动态。
 ---
 
-# 标讯大数据报告
+# 招投标项目机会挖掘（标讯大数据报告）
 
 ## 用户契约
 
-把“标讯大数据报告”作为面向用户的调用短语。`bidding-report` 仅为内部包名。
+面向用户时以“招投标项目机会挖掘 / 标讯大数据报告”提供商务雷达与 CRM 作战交付套件。`bidding-report` 仅为内部包名。
 
 当本 skill 处于激活状态：
 
-1. 不要向用户索要 product_id、MCP 工具名、API 字段、内部参数或凭证信息；只接受企业名称、统一社会信用代码、注册号、企业 ID，或招投标市场检索关键词 / 过滤条件。
-2. 接受两类自然目标：
-   - 企业报告：“查一下某某公司的招投标”“分析这家企业的中标和招标”“给我一份某某公司的标讯报告”。
-   - 市场检索：“找最近关于某某的招标公告”“检索福建省厦门市的采购意向”“找金额在 100-500 万的中标公告”。
+1. 不要向用户索要 product_id、MCP 工具名、API 字段、内部参数或凭证信息；只接受企业名称、统一社会信用代码、注册号、企业 ID，或招投标市场/机会检索关键词与过滤条件。
+2. 接受三类自然目标：
+   - 企业标讯画像：“查一下某某公司的招投标”“分析这家企业的中标和招标”。
+   - 市场标讯检索：“找最近关于某某的招标公告”“检索福建省厦门市的采购意向”。
+   - 潜在商机与直采线索挖掘（实盘 CLI 默认启用，按核心产品词自动派生，可用 `--no-opportunities` / `--no-potential` / `--no-purchase` 按需关闭并在交付物中直接隐藏）：“挖掘某行业定期复购投标机会”“找这家企业周边/直接采购需求”。
 3. 当用户只给企业关键词时，自动调用关键词模糊查询补全企业全称，再查标讯详情。
 4. 优先使用 MCP 连接（`BIDDING_MCP_URL` Remote MCP 或本地 `handaas-mcp-server/bidding-mcp-server`）；不要让用户处理签名或凭证。
-5. 同时产出 HTML（可分享交付）、Markdown（知识库 / wiki）、JSON（系统集成）三类产物。
-6. 报告正文必须是专业研究报告风格：只见标讯事实与结构化数据，绝不出现工具名、入参、product_id、内部字段或空表。
+5. 默认交付高价值业务套件：CRM 作战与防围串标取证台账（`招投标商机作战台账_<对象>.xlsx`，默认 7 Sheet；关闭商机/直采或 L4 时自动隐藏对应 Sheet 与指标行，绝不展示空壳）、纯离线交互式`标讯机会雷达看板_<对象>.html`（离线 ECharts 静态 SVG + 关联网络 SVG + 深度取证卡片 + 多维筛选 + CSV 导出，零外链 CDN）、IM `标讯机会速报_<对象>.md`，以及向后兼容的标准 HTML / Markdown / JSON 报告。可用 `--no-opportunities` / `--no-potential` / `--no-purchase` 关闭复购或直采池、`--product-keyword` 指定直采/复购产品词、`--no-deep-probe` 关闭 L4 穿透、`--probe-top N` 调整深挖主体上限（默认 `10`）、`--no-deliverables` 仅输出基础三件套。
+6. 报告与交付物绝不出现工具名、入参、product_id、内部字段或空表；**按需关闭的模块必须在全部交付物中彻底隐藏，绝不渲染“未启用 / 0 条”空壳**；真实 `0` 保留，缺失金额留空并在展示列标注 `-`，不把缺失金额视为 `0`，不虚构中标概率或主观采购意愿；所有跨股权关联与疑似串标线索均仅作客观工商/公告比对证据链提示，不得输出“实锤违法/串标定性”。
 7. 绝不打印 `secret_id`、`secret_key`、签名、token 或原始签名请求。
 8. 默认 dry-run；真实付费 / 凭证调用需用户明确要求且 MCP 连接配置完整。
 9. 数据为空时明确说明数据范围 / 口径，不渲染空表、不臆造事实。
+
+## 分析前需求澄清（表单点选，内置猜想）
+
+若用户仅提供企业名称或宽泛标讯需求（分析视角、可选扩展模块或产品/行业口径尚有疑问），**在调用 MCP 前先发起一轮轻量表单澄清**（优先使用 `ask_question` 等宿主多选/单选表单工具；无表单工具时输出编号勾选卡片）。每题首项必须内置 AI 基于上下文推导的 `(推荐)` 猜想，用户点选即确认；若用户已明确全部参数或指示“按默认全量执行”，则直接采纳全部 `(推荐)` 项跳过澄清：
+
+1. **分析视角（单选）**：`单企招投标画像 + 商机挖掘与围串标取证 (推荐)` / `行业关键词市场标讯扫描` / `纯定期复购与直采线索挖掘`
+2. **可选扩展模块（多选，未勾选模块将在交付物中彻底隐藏）**：
+   - `定期复购潜在商机池（本企历史周期复购 + 同品类周期甲方）(推荐)` → 未选传 `--no-potential`
+   - `企业自主直采需求线索（按核心产品词检索）(推荐)` → 未选传 `--no-purchase`
+   - `L4 跨 MCP 深度取证（招中标 1–4 级股权穿透 + 疑似串标/空壳排查）(推荐)` → 未选传 `--no-deep-probe`
+3. **直采/复购核心产品词与行业猜想（点选确认）**：AI 先基于目标企业主营业务预填 2–3 个核心商品词与国标行业（如汇川技术预填 `变频器、伺服驱动器 / 制造业 (推荐)`），用户点选确认或改选 → 传入 `--product-keyword` / `--industry`；未指定时脚本自动从企业高频招标/中标标的派生。
+4. **L4 穿透深度（单选）**：`Top 10 核心主体 (推荐)` / `Top 20 极致穿透` / `仅 L3 域内分析（隐藏 L4 页）`
+
+- **采样分页预算（单选，按需控制计费与统计置信度）**：`快速 1 页（默认初筛，--max-pages 1）` / `标准 5 页（推荐，兼顾复购/分布规律与成本，--max-pages 5）` / `深度 20 页（全量深挖，--max-pages 20）`。若单页截断样本 `< 30` 条，结论引擎自动将明细级发现标注为「样本观察」并在摘要提示扩页建议。
+
+## MCP 回数第一步：数据质检与清洗加工（强制）
+
+调用 MCP 取回原始标讯后，**第一步必须先执行 `bidding_hygiene.py` 清洗加工，再做统计聚合、取证与渲染**：
+- **去重**：按 `biddingId` / `ppId` / `purchaseId` 及归一化 `(标题, 日期, 类型, 采购方)` 剔除重复记录；合并仅大小写/全半角差异的标的分布项（如 `AI` 与 `ai`）。
+- **异常值处理**：过滤负金额与 `0.0` 未披露哨兵；检测并标注**标题金额与结构化金额数量级严重背离**（如标题“155亿元”而字段返回 `0.02 万元`，保留原值但剔除出均值/合计）；规范时间戳与越界日期，将直采整数倒计时 `endDate` 转为 `剩余/已截止 N 天`；按主营标的词过滤全市场非相关噪音。
+- **统计加工与留痕**：在清洗后样本上计算金额合计/均值/中位数/CR3/复购间隔，并将清洗统计写入 `data_source.data_hygiene`。
 
 
 - MCP 返回的嵌套 JSON 字符串（如金额 `{"coinType":"人民币","value":430000000.0}`、地址 `{"city":"杭州市",...}`）必须解析为可读文本（如"4.30 亿 人民币"、"浙江省杭州市"），绝不在报告正文、表格或指标中输出原始 JSON 字符串。
@@ -158,6 +180,28 @@ python scripts/compose_report.py \
   --pub-end "2025-12-31" \
   --min-amount 100 --max-amount 5000 \
   --report-output output/market.html
+
+# 指定产品词与国标行业做商机/直采深挖（实盘CLI默认开启复购与直采，未传产品词自动从高频标的派生）
+python scripts/compose_report.py \
+  --enterprise "示例科技有限公司" \
+  --product-keyword "变频器,伺服驱动器" \
+  --industry "制造业" \
+  --output output/opportunity.json \
+  --report-output output/opportunity.html
+
+# 按需关闭定期复购与直采模块（交付物中彻底隐藏对应 Sheet/卡片/章节，不留空壳）
+python scripts/compose_report.py \
+  --enterprise "示例科技有限公司" \
+  --no-opportunities \
+  --output output/bidding_core.json \
+  --report-output output/bidding_core.html
+
+# 按机会模式检索行业复购商机（无需企业主体）
+python scripts/compose_report.py \
+  --mode opportunity \
+  --industry "智慧医疗" \
+  --output output/industry_opps.json \
+  --report-output output/industry_opps.html
 
 # 明确授权扩大明细预算（先按 total 估算页数，确认必要后提高）
 python scripts/compose_report.py \

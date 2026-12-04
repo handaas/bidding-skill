@@ -2,13 +2,16 @@
 
 本文件规定 `bidding-report` skill 产出的报告结构、质量底线与渲染工作流。所有产物遵循 `AGENTS.md` 的统一 JSON 骨架与本 skill 的领域裁剪。
 
-## 默认展示模式
+## 默认展示模式与高价值交付物
 
-- HTML：可分享 / 可交付的可视化报告；独立本地文件，内嵌 CSS，无调试 / 内部段落。
-- Markdown：知识库 / wiki / PRD / 后续手工编辑。
-- JSON：系统集成或二次处理。
+`compose_report.py` 在产出向后兼容的 JSON + HTML + Markdown 报告同时，默认在同输出目录同步产出针对 **招投标项目机会挖掘** 场景的专属交付套件（可用 `--no-deliverables` 关闭）：
 
-`compose_report.py` 通过 `--report-output <path>` 同时产出 HTML + Markdown；`--output <path>` 产出 JSON。`render_report.py` 可基于已有 JSON 重渲染。
+- **`招投标商机作战台账_<对象>.xlsx`**：5-Sheet CRM 作战台账（`总览与口径`、`定期复购潜在商机池`、`公告与拟建项目明细`、`采购方与标的区域聚合`、`分页覆盖与数据口径`），内含 Excel 动态公式（`COUNTA` / `SUM` / `COUNTIF`）与 CRM `跟进状态`（待核实 / 已立项 / 标书准备 / 已投标 / 暂不跟进）数据有效性下拉校验；缺失金额留空并在原始展示列标注 `-`，不把缺失金额视为 `0`。
+- **`标讯机会雷达看板_<对象>.html`**：纯离线交互机会雷达大屏（Node 离线预渲染 4 幅 ECharts 静态 `<svg>` 图表 + 本地内嵌 ECharts JS 渐进增强，零外部 CDN），支持按公告类型、项目省份、最低金额、关键词与“仅看含金额”实时筛选并导出筛选 `.csv`，支持暗夜/晴空风格切换。
+- **`标讯机会速报_<对象>.md`**：面向企业微信 / 飞书群分享的轻量商机速报。
+- **`report.json` / `report.html` / `report.md`**：统一研究报告骨架（向后兼容上游审校与回归）。
+
+`review_report.py --review` 在完成来源绑定 AI 审校并生成 `final/` 终稿时，自动联动重建上述三类专属交付物并更新 `deliverables` 字段。
 
 ## 两种报告模式
 
@@ -109,11 +112,15 @@ python scripts/compose_report.py \
   --output output/bidding.json \
   --report-output output/bidding.html
 
-# 2. 企业报告 + 渲染（需 MCP 连接就绪）
+# 2. 企业报告 + 渲染（需 MCP 连接就绪，产出 7-Sheet Excel + 雷达图谱 + 速报）
 python scripts/compose_report.py \
   --enterprise "示例科技有限公司" \
+  --probe-top 10 \
   --output output/bidding.json \
   --report-output output/bidding.html
+
+# 可选禁用 L4 跨企业与风险穿透（仅做 L3 多次中标/铁三角与异常分析）
+python scripts/compose_report.py --enterprise "示例科技有限公司" --no-deep-probe --output output/bidding_l3.json
 
 # 3. 招投标市场检索
 python scripts/compose_report.py \

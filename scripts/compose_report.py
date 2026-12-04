@@ -23,12 +23,29 @@ import copy
 import datetime as dt
 import json
 import pathlib
+import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from common import REPORT_BANNER, REPORT_TYPE, attach_pagination, call_tool_once, collect_detail_pages, json_dumps, load_json_file, paid_call_scope, print_json
 import mcp_client
 from semantic_review import prepare_draft
 from render_report import render_html, render_markdown, html_to_pdf
+from bidding_cross_probe import enrich_bidding_details, probe_entities_equity_and_risk
+from bidding_forensics import build_bidding_forensics, select_probe_targets
+from bidding_conclusions import synthesize_bidding_conclusions
+from bidding_hygiene import (
+    clean_bidding_items,
+    clean_planned_items,
+    clean_potential_items,
+    clean_purchase_items,
+    derive_product_keywords,
+    merge_case_variant_dist_rows,
+    summarize_hygiene,
+)
+from opportunity_model import build_bidding_opportunity_model
+from deliver_bidding_workbook import build_bidding_workbook
+from deliver_radar import render_radar_html
+from deliver_bidding_brief import render_brief_markdown
 
 SAMPLE_PATH = pathlib.Path(__file__).resolve().parent.parent / "assets" / "report.example.json"
 
@@ -40,6 +57,50 @@ T_TENDER_STATS = "bid_bigdata_tender_stats"
 T_PROCUREMENT_STATS = "bid_bigdata_procurement_stats"
 T_BID_SEARCH = "bid_bigdata_bid_search"
 T_PLANNED = "bid_bigdata_planned_projects"
+# Additive P0 opportunity tools (runtime-discovered via list_tools).
+T_POTENTIAL = "bid_bigdata_potential_opportunities"
+T_PURCHASE_SEARCH = "bid_bigdata_purchase_search"
+T_BIDDING_DETAIL = "bid_bigdata_bidding_detail"
+T_PURCHASE_DETAIL = "bid_bigdata_purchase_detail"
+
+
+def _available_tool_names() -> set[str]:
+    try:
+        return set(mcp_client.tool_names())
+    except Exception:
+        return set()
+
+
+def _safe_filename(name: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\s]+', "_", str(name or "").strip()).strip("_")
+    return (cleaned or "招投标市场")[:40]
+
+
+def generate_deliverables(payload: Dict[str, Any], out_dir: pathlib.Path) -> List[Dict[str, str]]:
+    """Produce 5-Sheet CRM Excel, offline Opportunity Radar HTML & short IM Markdown brief."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    subject = payload.get("subject") or {}
+    core = payload.setdefault("core_analysis", {})
+    if "bidding_opportunities" not in core:
+        core["bidding_opportunities"] = build_bidding_opportunity_model(
+            payload,
+            search_mode=bool((payload.get("data_source") or {}).get("search_mode")),
+            dry_run=bool((payload.get("data_source") or {}).get("dry_run")),
+        )
+    safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "招投标市场"))
+    xlsx_path = out_dir / f"招投标商机作战台账_{safe_name}.xlsx"
+    radar_path = out_dir / f"标讯机会雷达看板_{safe_name}.html"
+    brief_path = out_dir / f"标讯机会速报_{safe_name}.md"
+    build_bidding_workbook(payload, xlsx_path)
+    radar_path.write_text(render_radar_html(payload), encoding="utf-8")
+    brief_path.write_text(render_brief_markdown(payload), encoding="utf-8")
+    deliverables = [
+        {"kind": "xlsx", "title": "招投标商机作战台账（CRM）", "path": str(xlsx_path)},
+        {"kind": "radar_html", "title": "标讯机会雷达交互看板", "path": str(radar_path)},
+        {"kind": "brief_md", "title": "标讯机会速报（IM简报）", "path": str(brief_path)},
+    ]
+    payload["deliverables"] = deliverables
+    return deliverables
 
 
 # --------------------------------------------------------------------------- #
@@ -327,9 +388,11 @@ def build_subject(raw: str, resolved: Mapping[str, Any], keyword_type: str) -> D
 
 def build_caliber(subject: Mapping[str, Any]) -> Dict[str, Any]:
     products = [item["name"] for item in _requested_product_rows(subject, False)]
+    kw_labels = {"name": "企业名称", "socialCreditCode": "统一社会信用代码", "regNumber": "注册号", "nameId": "企业ID"}
+    kw_cn = kw_labels.get(str(subject.get("keywordType") or "name"), str(subject.get("keywordType") or "企业名称"))
     return {
         "match_target": subject.get("enterprise") or subject.get("match_raw"),
-        "match_type": f"标讯统计按企业主体匹配（keywordType={subject.get('keywordType', 'name')}）",
+        "match_type": f"标讯统计按企业主体匹配（匹配依据：{kw_cn}）",
         "data_scope": "、".join(products),
         "products": products,
         "limit": "数据来自公开招投标与采购公示；少量项目可能存在录入延迟或信息不全。",
@@ -344,21 +407,33 @@ def build_caliber_search(search_args: Mapping[str, Any]) -> Dict[str, Any]:
     has_amount_filter = any(filters.get(key) not in (None, "") for key in ("biddingProjectMinAmount", "biddingProjectMaxAmount"))
     amount_limit = (" 已应用金额筛选；明细保留上游返回的项目金额与币种以供复核，但若上游未返回该字段则显示缺失，不能仅凭命中结果验证金额条件。"
                     if has_amount_filter else "")
+    products = [item["name"] for item in _requested_product_rows(search_args, True)]
     return {
         "match_target": search_args.get("matchKeyword") or "招投标市场（按关键词检索）",
         "match_type": "招投标市场检索（关键词 + 类型/地区/金额/时间）",
         "data_scope": "公开招投标公告（按检索条件命中）",
-        "products": ["招投标检索"],
+        "products": products,
         "limit": "检索结果取决于关键词与过滤条件；统计范围以本次检索为准。" + amount_limit,
     }
 
 
+_OPPORTUNITY_PRODUCT_MAP = {
+    "potential": {"name": "潜在投标企业统计", "product_id": "66d5b7e1537c3f61d646c4d8"},
+    "purchase_search": {"name": "采购信息检索", "product_id": "66d5b7e1537c3f61d646c588"},
+    "bidding_detail": {"name": "招投标公告详情", "product_id": "66bf124bf134a4c21b4fc367"},
+    "purchase_detail": {"name": "采购公告详情", "product_id": "66d5b7e1537c3f61d646c59a"},
+}
+
+
 def _requested_product_rows(subject: Mapping[str, Any], search_mode: bool) -> List[Dict[str, str]]:
     """Keep the source catalog identical to the tools requested by this mode."""
+    extra_keys = [k for k in (subject.get("opportunity_products") or []) if k in _OPPORTUNITY_PRODUCT_MAP]
     if search_mode:
-        return [{"name": "招投标检索", "product_id": "66bf124bf134a4c21b4fc34c"}]
+        rows = [{"name": "招投标检索", "product_id": "66bf124bf134a4c21b4fc34c"}]
+        rows.extend(_OPPORTUNITY_PRODUCT_MAP[k] for k in extra_keys)
+        return rows
     reason = str(subject.get("resolve_reason") or "")
-    rows: List[Dict[str, str]] = []
+    rows = []
     if reason and reason not in ("视为企业全称", "关键词为空"):
         rows.append({"name": "企业模糊查询", "product_id": "675cea1f0e009a9ea37edaa1"})
     if subject.get("blocked_reason"):
@@ -370,6 +445,7 @@ def _requested_product_rows(subject: Mapping[str, Any], search_mode: bool) -> Li
         {"name": "招投标信息", "product_id": "66bf124bf134a4c21b4fc2fa"},
         {"name": "拟建公告", "product_id": "66f3d8c064bd2be52d68a134"},
     ])
+    rows.extend(_OPPORTUNITY_PRODUCT_MAP[k] for k in extra_keys)
     return rows
 
 
@@ -386,9 +462,10 @@ def build_metrics(win: Mapping[str, Any], tender: Mapping[str, Any], proc: Mappi
     if win_amounts:
         total_amt = sum(win_amounts)
         avg_amt = total_amt / len(win_amounts)
+        sample_tag = f"仅 {len(win_amounts)}/{sample_n} 条样本含金额" if sample_n else f"仅 {len(win_amounts)} 条样本"
         scope = f"本次展示{sample_n}条中{len(win_amounts)}条含金额记录" if sample_n else f"{len(win_amounts)}条含金额记录"
-        metrics.append({"label": "展示记录中标金额合计", "value": f"{total_amt:,.2f} 万元", "hint": f"{scope}；不是企业全量中标金额"})
-        metrics.append({"label": "展示记录单笔均值", "value": f"{avg_amt:,.2f} 万元", "hint": f"{scope}的算术均值"})
+        metrics.append({"label": "展示记录中标金额合计", "value": f"{total_amt:,.2f} 万元（{sample_tag}）", "hint": f"{scope}；属样本口径，严禁当作企业全量中标总额"})
+        metrics.append({"label": "展示记录单笔均值", "value": f"{avg_amt:,.2f} 万元（样本均值）", "hint": f"{scope}的算术均值，非全量均值"})
     # 信息类型（仅统计当前展示记录）
     info_type_dist = core.get("info_type_dist") or []
     if info_type_dist:
@@ -419,27 +496,32 @@ def build_core_analysis(win: Any, tender: Any, proc: Any, info: Any, planned: An
 
     win_amount = _dist_rows(win, "winbidAmountStatList", label_aliases=("range",))
     win_area = _dist_rows(win, "winbidAreaStat", label_aliases=("area",))
-    win_subject = _dist_rows(win, "winbidStatList", label_aliases=("subjectMatter",))
+    win_subject, m_win = merge_case_variant_dist_rows(_dist_rows(win, "winbidStatList", label_aliases=("subjectMatter",)))
     win_trend = _trend_rows(win, "winbidTrend")
 
     tender_amount = _dist_rows(tender, "tenderAmountStatList", label_aliases=("range",))
     tender_area = _dist_rows(tender, "tenderAreaStat", label_aliases=("area",))
-    tender_subject = _dist_rows(tender, "tenderStatList", label_aliases=("subjectMatter",))
+    tender_subject, m_ten = merge_case_variant_dist_rows(_dist_rows(tender, "tenderStatList", label_aliases=("subjectMatter",)))
     tender_trend = _trend_rows(tender, "tenderTrend")
 
-    proc_product = _dist_rows(proc, "purchasingProductStatList", label_aliases=("product",), count_aliases=("count",))
+    proc_product, m_proc = merge_case_variant_dist_rows(_dist_rows(proc, "purchasingProductStatList", label_aliases=("product",), count_aliases=("count",)))
     proc_area = _dist_rows(proc, "purchasingAreaStatList", label_aliases=("area",), count_aliases=("times",))
+    merged_dist_labels = m_win + m_ten + m_proc
+
+    # First step after MCP retrieval: deduplicate, normalize dates & check amount/date anomalies
+    clean_info_list, info_audit = clean_bidding_items(_first_list(info), dataset_label="企业招投标明细")
+    clean_planned_list, planned_audit = clean_planned_items(_first_list(planned))
 
     info_rows = []
+    raw_items: List[Dict[str, Any]] = []
     info_total = _safe_total(info)
-    # Aggregations across bidding_info rows
+    # Aggregations across cleaned bidding_info rows
     customer_counter: Dict[str, int] = {}
     role_counter: Dict[str, int] = {}
     info_type_counter: Dict[str, int] = {}
     win_amounts: List[float] = []
-    for item in _first_list(info):
-        if not isinstance(item, dict):
-            continue
+    for item in clean_info_list:
+        raw_items.append(_compact_raw_item(item))
         info_rows.append({
             "公告标题": _text(item.get("title")) or "-",
             "公告类型": _text(item.get("infoType")) or "-",
@@ -463,8 +545,8 @@ def build_core_analysis(win: Any, tender: Any, proc: Any, info: Any, planned: An
         itype = _text(item.get("infoType"))
         if itype:
             info_type_counter[itype] = info_type_counter.get(itype, 0) + 1
-        # 中标金额聚合（仅 role=中标/候选 的 projectAmount）
-        if item.get("role") in ("中标", "候选"):
+        # 中标金额聚合（仅 role=中标/候选 且未触发量纲异常的 projectAmount）
+        if item.get("role") in ("中标", "候选") and not item.get("_amount_anomaly"):
             amt = _float_amount(item.get("projectAmount"))
             if amt is not None:
                 win_amounts.append(amt)
@@ -475,9 +557,7 @@ def build_core_analysis(win: Any, tender: Any, proc: Any, info: Any, planned: An
 
     planned_rows = []
     planned_total = _safe_total(planned)
-    for item in _first_list(planned):
-        if not isinstance(item, dict):
-            continue
+    for item in clean_planned_list:
         planned_rows.append({
             "项目名称": _text(item.get("ppTitle")) or "-",
             "建设地点": _text(_flatten_region(item.get("ppRegion"))) or "-",
@@ -524,7 +604,29 @@ def build_core_analysis(win: Any, tender: Any, proc: Any, info: Any, planned: An
         "win_amounts": win_amounts,
         "info_records": info_rows,
         "planned_records": planned_rows,
+        "raw_bidding_items": raw_items,
+        "_hygiene_audits": [info_audit, planned_audit],
+        "_merged_dist_labels": merged_dist_labels,
     }
+
+
+def _compact_raw_item(item: Mapping[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k in (
+        "biddingId", "biddingProjectID", "title", "biddingAnncTitle",
+        "infoType", "biddingInfoType", "role", "publishDate", "biddingPublishTime",
+        "endDate", "biddingEndTime", "projectAmount", "biddingProjectAmount",
+        "biddingWinningVolume", "projectRegion", "biddingRegion",
+        "subjectMatterList", "biddingSubjectMatter",
+        "purchasingBidderList", "biddingPurchasingInfoList",
+        "biddingWinningInfoList", "biddingAgentInfoList",
+    ):
+        if item.get(k) not in (None, "", [], {}):
+            out[k] = item[k]
+    raw_txt = item.get("contentExcerpt") or item.get("biddingContent")
+    if raw_txt:
+        out["contentExcerpt"] = _text(raw_txt, limit=1500)
+    return out
 
 
 def _flatten_region(value: Any) -> str:
@@ -578,10 +680,11 @@ def _format_bid_amount(value: Any) -> str:
 
 def build_core_analysis_search(search: Any) -> Dict[str, Any]:
     rows = []
+    raw_items: List[Dict[str, Any]] = []
     total = _safe_total(search)
-    for item in _first_list(search):
-        if not isinstance(item, dict):
-            continue
+    clean_search_list, search_audit = clean_bidding_items(_first_list(search), dataset_label="招投标市场检索")
+    for item in clean_search_list:
+        raw_items.append(_compact_raw_item(item))
         rows.append({
             "公告标题": _text(item.get("biddingAnncTitle")) or "-",
             "公告类型": _text(item.get("biddingInfoType")) or "-",
@@ -605,7 +708,13 @@ def build_core_analysis_search(search: Any) -> Dict[str, Any]:
         {"key": "search_records", "title": "招投标检索明细", "kind": "table", "note": f"本次展示 {len(rows)} 条；上游总量为 {total}" if total is not None else f"本次展示 {len(rows)} 条；上游未返回总量",
          "columns": [("公告标题", "公告标题"), ("公告类型", "公告类型"), ("项目类型", "项目类型"), ("项目地区", "项目地区"), ("项目金额", "项目金额"), ("币种", "币种"), ("公告时间", "公告时间"), ("截止时间", "截止时间"), ("项目编号", "项目编号")]},
     ]
-    return {"sections": sections, "search_records": rows}
+    return {
+        "sections": sections,
+        "search_records": rows,
+        "raw_bidding_items": raw_items,
+        "_hygiene_audits": [search_audit],
+        "_merged_dist_labels": 0,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -945,7 +1054,16 @@ def build_abstract_search(search_args: Mapping[str, Any], core: Mapping[str, Any
 # Dry-run
 # --------------------------------------------------------------------------- #
 
-def build_dry_run_payload(raw: str, keyword_type: str, search: bool) -> Dict[str, Any]:
+def build_dry_run_payload(
+    raw: str,
+    keyword_type: str,
+    search: bool,
+    *,
+    mode: str = "auto",
+    potential_enabled: bool = True,
+    purchase_enabled: bool = True,
+    deep_probe_enabled: bool = True,
+) -> Dict[str, Any]:
     try:
         sample = load_json_file(SAMPLE_PATH)
     except Exception:
@@ -953,9 +1071,107 @@ def build_dry_run_payload(raw: str, keyword_type: str, search: bool) -> Dict[str
     sample = sample if isinstance(sample, dict) else {}
     subject = sample.get("subject") or {"enterprise": raw, "matchKeyword": raw, "keywordType": keyword_type, "match_raw": raw}
     subject = {**subject, "match_raw": raw, "keywordType": keyword_type}
-    core = sample.get("core_analysis") or {}
+    core = dict(sample.get("core_analysis") or {})
     metrics = sample.get("metrics") or []
-    return apply_content_review(_assemble(subject, core, metrics, dry_run=True, search_mode=search))
+    report = apply_content_review(_assemble(subject, core, metrics, dry_run=True, search_mode=search))
+    enabled_modules = {
+        "opportunities_enabled": bool(potential_enabled or purchase_enabled),
+        "potential_enabled": bool(potential_enabled),
+        "purchase_enabled": bool(purchase_enabled),
+        "deep_probe_enabled": bool(deep_probe_enabled),
+    }
+    report.setdefault("data_source", {})["enabled_modules"] = enabled_modules
+    _attach_deep_forensics(
+        report,
+        dry_run=True,
+        search_mode=search,
+        deep_probe=deep_probe_enabled,
+        probe_top=10,
+    )
+    report["core_analysis"]["bidding_opportunities"] = build_bidding_opportunity_model(
+        report,
+        search_mode=search,
+        dry_run=True,
+        mode=mode,
+        enabled_modules=enabled_modules,
+    )
+    return synthesize_bidding_conclusions(report)
+
+
+def _attach_deep_forensics(
+    report: Dict[str, Any],
+    *,
+    dry_run: bool,
+    search_mode: bool,
+    deep_probe: bool,
+    probe_top: int,
+) -> str:
+    core = report.setdefault("core_analysis", {})
+    raw_items: List[Dict[str, Any]] = [dict(x) for x in (core.get("raw_bidding_items") or []) if isinstance(x, Mapping)]
+    subject = report.get("subject") or {}
+    subject_name = _text(subject.get("enterprise") or subject.get("match_raw")) or "招投标市场"
+    probe_result: Optional[Dict[str, Any]] = None
+    inferred_industry = ""
+
+    if deep_probe and not dry_run and raw_items:
+        avail = _available_tool_names()
+        raw_items = enrich_bidding_details(raw_items, _safe_call, avail, max_details=max(10, probe_top))
+        core["raw_bidding_items"] = raw_items
+        targets = select_probe_targets(raw_items, subject_name, search_mode, max_entities=max(1, probe_top))
+        if targets:
+            probe_result = probe_entities_equity_and_risk(targets, max_entities=max(1, probe_top))
+            profs = (probe_result or {}).get("profiles") or {}
+            subj_prof = profs.get(subject_name) if isinstance(profs, Mapping) else None
+            if isinstance(subj_prof, Mapping) and subj_prof.get("industry"):
+                inferred_industry = str(subj_prof["industry"]).strip()
+
+    forensics = build_bidding_forensics(
+        raw_items,
+        subject_name=subject_name,
+        search_mode=search_mode,
+        probe_result=probe_result,
+        dry_run=dry_run,
+    )
+    forensics["deep_probe_enabled"] = bool(deep_probe)
+    if not deep_probe:
+        forensics["buyer_winner_links"] = []
+        forensics["collusion_clues"] = []
+        forensics["probed_profiles"] = []
+        if isinstance(forensics.get("summary_kpis"), dict):
+            forensics["summary_kpis"]["buyer_winner_links"] = 0
+            forensics["summary_kpis"]["collusion_clues"] = 0
+            forensics["summary_kpis"]["probed_entities"] = 0
+    core["bidding_forensics"] = forensics
+
+    # Surface concise factual forensic insights without breaking existing insight entries
+    insights = list(report.get("insights") or [])
+    rws = [r for r in (forensics.get("repeat_winners") or []) if int(r.get("win_count") or 0) >= 2]
+    if rws:
+        top_rw = rws[0]
+        insights.append({
+            "feature": "长期/多次中标黏性",
+            "evidence": f"{top_rw['buyer']} ← {top_rw['winner']} 重复中标 {top_rw['win_count']} 次（{top_rw['years_span']}，同甲方占比 {top_rw['buyer_win_share_pct']}）",
+            "interpretation": "存在同一中标方在单一采购方名下多次/跨年连续中标，建议结合招投标明细及代理机构分布复核竞争充分性。",
+        })
+    if deep_probe:
+        links = forensics.get("buyer_winner_links") or []
+        if links:
+            l0 = links[0]
+            insights.append({
+                "feature": "招中标双方深度股权/人员关联线索",
+                "evidence": f"{l0['chain']}（{l0['link_type']}）",
+                "interpretation": "跨工商 4 级股权或董监高穿透提示双方存在关联线索，不作违规定性，需核验是否履行关联采购回避程序。",
+            })
+        cclues = forensics.get("collusion_clues") or []
+        if cclues:
+            c0 = cclues[0]
+            insights.append({
+                "feature": "投标/中标主体疑似串标或合规疑点",
+                "evidence": f"{c0['clue_type']}：{c0['chain']}",
+                "interpretation": "仅作围标/陪标排查疑似线索，需由内控或监管调取标书 IP/MAC 与保证金流水进一步核验。",
+            })
+    report["insights"] = insights
+    return inferred_industry
 
 
 # --------------------------------------------------------------------------- #
@@ -974,7 +1190,7 @@ def _quality_report(core: Mapping[str, Any]) -> Dict[str, Any]:
         total = len(sections)
         populated = sum(1 for s in sections if isinstance(s, dict) and ca.get(s.get("key")) not in (None, "", [], {}))
     else:
-        keys = [k for k in ca if k not in ("sections", "source_status")]
+        keys = [k for k in ca if k not in ("sections", "source_status", "raw_bidding_items", "bidding_opportunities", "bidding_forensics", "_hygiene_audits", "_merged_dist_labels")]
         total = len(keys)
         populated = sum(1 for k in keys if ca.get(k) not in (None, "", [], {}))
     return {
@@ -1168,8 +1384,119 @@ def apply_content_review(report: Mapping[str, Any], *, source_sha256: Optional[s
     return out
 
 
+def _collect_optional_opportunities(
+    match_kw: str,
+    *,
+    include_potential: bool = True,
+    include_purchase: bool = True,
+    product_keywords: Sequence[str] = (),
+    relevance_terms: Sequence[str] = (),
+    strict_potential_relevance: bool = False,
+    industry: Optional[str] = None,
+    bidding_interval: Optional[str] = None,
+    bidding_region: Optional[str] = None,
+    page_size: int = 20,
+    subject: Dict[str, Any],
+) -> tuple[Any, Any, Dict[str, Any], List[Dict[str, Any]]]:
+    """Runtime-discover & query opportunity/purchase tools with derived product keywords & hygiene."""
+    avail = _available_tool_names()
+    used: List[str] = []
+    potential_clean: Any = None
+    purchase_clean: Any = None
+    detail_map: Dict[str, Any] = {}
+    hygiene_audits: List[Dict[str, Any]] = []
+
+    search_terms = [str(k).strip() for k in product_keywords if str(k).strip()]
+    if not search_terms and match_kw:
+        search_terms = [match_kw]
+    if search_terms:
+        subject["derived_product_keywords"] = search_terms
+
+    if include_potential and (not avail or T_POTENTIAL in avail):
+        p_args: Dict[str, Any] = {"pageSize": min(max(page_size, 1), 30)}
+        if search_terms:
+            p_args["matchKeyword"] = search_terms[0]
+        elif match_kw:
+            p_args["matchKeyword"] = match_kw
+        if industry:
+            p_args["industry"] = industry
+        if bidding_interval:
+            p_args["biddingInterval"] = bidding_interval
+        if bidding_region:
+            p_args["biddingRegion"] = bidding_region
+        res = _safe_call(T_POTENTIAL, p_args)
+        if not _is_api_error(res):
+            raw_pot_list = _first_list(res)
+            clean_pot_list, pot_audit = clean_potential_items(
+                raw_pot_list,
+                relevance_terms=list(relevance_terms) + search_terms,
+                strict_relevance=strict_potential_relevance,
+            )
+            hygiene_audits.append(pot_audit)
+            potential_clean = {"resultList": clean_pot_list, "total": len(clean_pot_list)}
+            used.append("potential")
+            if not avail or T_BIDDING_DETAIL in avail:
+                for item in clean_pot_list[:2]:
+                    annc_id = item.get("latestBiddingAnncId") if isinstance(item, dict) else None
+                    if annc_id:
+                        det = _safe_call(T_BIDDING_DETAIL, {"matchKeyword": str(annc_id)})
+                        if not _is_api_error(det) and isinstance(det, dict):
+                            detail_map[str(annc_id)] = det
+                            if "bidding_detail" not in used:
+                                used.append("bidding_detail")
+
+    if include_purchase and search_terms and (not avail or T_PURCHASE_SEARCH in avail):
+        raw_pur_all: List[Dict[str, Any]] = []
+        for kw in search_terms[:2]:
+            pur_args: Dict[str, Any] = {"matchKeyword": kw, "pageSize": min(max(page_size, 1), 15)}
+            if bidding_region:
+                pur_args["purchaseAddress"] = bidding_region
+            res_pur = _safe_call(T_PURCHASE_SEARCH, pur_args)
+            if not _is_api_error(res_pur):
+                if "purchase_search" not in used:
+                    used.append("purchase_search")
+                for row in _first_list(res_pur):
+                    if isinstance(row, Mapping):
+                        r_copy = dict(row)
+                        r_copy["_matched_keyword"] = kw
+                        raw_pur_all.append(r_copy)
+        clean_pur_list, pur_audit = clean_purchase_items(raw_pur_all)
+        hygiene_audits.append(pur_audit)
+        purchase_clean = {"resultList": clean_pur_list, "total": len(clean_pur_list)}
+        if not avail or T_PURCHASE_DETAIL in avail:
+            for item in clean_pur_list[:3]:
+                pid = item.get("purchaseId") if isinstance(item, dict) else None
+                if pid:
+                    det = _safe_call(T_PURCHASE_DETAIL, {"matchKeyword": str(pid)})
+                    if not _is_api_error(det) and isinstance(det, dict):
+                        detail_map[str(pid)] = det
+                        if "purchase_detail" not in used:
+                            used.append("purchase_detail")
+
+    if used:
+        subject["opportunity_products"] = used
+    return potential_clean, purchase_clean, detail_map, hygiene_audits
+
+
 @paid_call_scope
-def build_payload(raw: str, keyword_type: str, info_page_size: int, planned_page_size: int, max_pages: int = 1) -> Dict[str, Any]:
+def build_payload(
+    raw: str,
+    keyword_type: str,
+    info_page_size: int,
+    planned_page_size: int,
+    max_pages: int = 1,
+    *,
+    include_opportunities: bool = False,
+    include_potential: Optional[bool] = None,
+    include_purchase: Optional[bool] = None,
+    product_keywords: Optional[Sequence[str]] = None,
+    industry: Optional[str] = None,
+    bidding_interval: Optional[str] = None,
+    bidding_region: Optional[str] = None,
+    mode: str = "auto",
+    deep_probe: bool = False,
+    probe_top: int = 10,
+) -> Dict[str, Any]:
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages 必须为正整数")
     resolved = resolve_enterprise_name(raw)
@@ -1193,19 +1520,89 @@ def build_payload(raw: str, keyword_type: str, info_page_size: int, planned_page
 
     subject = build_subject(raw, resolved, keyword_type)
     core = build_core_analysis(win, tender, proc, info, planned)
+    hygiene_audits: List[Dict[str, Any]] = list(core.pop("_hygiene_audits", []))
+    merged_dist_labels = int(core.pop("_merged_dist_labels", 0))
+
     metrics = build_metrics(win if isinstance(win, dict) else {}, tender if isinstance(tender, dict) else {}, proc if isinstance(proc, dict) else {}, info_total, planned_total, core)
     _derive_core_metrics(metrics, core if isinstance(core, dict) else {})
-    # --- Enterprise profile enrichment (from fuzzy_search) ---
     _enrich_metrics_with_profile(metrics, resolved.get("record") if isinstance(resolved, dict) else None)
-    # 失败维度只披露安全产品名称，不携带网关错误正文。
     tool_errors = _failed_tools({"中标信息统计": win, "招标信息统计": tender, "采购信息统计": proc, "招投标参与明细": info, "拟建项目": planned})
     report = apply_content_review(_assemble(subject, core, metrics, dry_run=False, tool_errors=tool_errors))
-    return attach_pagination(report, {"招投标参与明细": info, "拟建项目": planned})
+    report = attach_pagination(report, {"招投标参与明细": info, "拟建项目": planned})
+
+    inferred_industry = _attach_deep_forensics(
+        report, dry_run=False, search_mode=False, deep_probe=deep_probe, probe_top=probe_top
+    )
+
+    pot_on = (include_opportunities or mode == "opportunity") if include_potential is None else bool(include_potential)
+    pur_on = (include_opportunities or mode == "opportunity") if include_purchase is None else bool(include_purchase)
+    enabled_modules = {
+        "opportunities_enabled": bool(pot_on or pur_on),
+        "potential_enabled": bool(pot_on),
+        "purchase_enabled": bool(pur_on),
+        "deep_probe_enabled": bool(deep_probe),
+    }
+    report.setdefault("data_source", {})["enabled_modules"] = enabled_modules
+
+    potential_raw = purchase_raw = detail_map = None
+    if pot_on or pur_on:
+        derived_kws = derive_product_keywords(
+            win_subject=core.get("win_subject") or [],
+            tender_subject=core.get("tender_subject") or [],
+            proc_product=core.get("proc_product") or [],
+            raw_items=core.get("raw_bidding_items") or [],
+            explicit_keywords=product_keywords or (),
+            max_keywords=2,
+        )
+        eff_industry = industry or inferred_industry or None
+        rel_terms = derived_kws + [
+            str(r.get("名称") or "").strip()
+            for r in (core.get("win_subject") or [])[:5] + (core.get("tender_subject") or [])[:5]
+            if isinstance(r, Mapping) and r.get("名称")
+        ]
+        potential_raw, purchase_raw, detail_map, opp_audits = _collect_optional_opportunities(
+            "",
+            include_potential=pot_on,
+            include_purchase=pur_on,
+            product_keywords=derived_kws,
+            relevance_terms=rel_terms,
+            strict_potential_relevance=True,
+            industry=eff_industry,
+            bidding_interval=bidding_interval,
+            bidding_region=bidding_region,
+            page_size=info_page_size,
+            subject=report["subject"],
+        )
+        hygiene_audits.extend(opp_audits)
+
+    report["data_source"]["data_hygiene"] = summarize_hygiene(
+        hygiene_audits, merged_dist_labels=merged_dist_labels
+    )
+    report["core_analysis"]["bidding_opportunities"] = build_bidding_opportunity_model(
+        report,
+        potential_raw=potential_raw,
+        purchase_raw=purchase_raw,
+        detail_map=detail_map,
+        search_mode=False,
+        dry_run=False,
+        mode=mode,
+        enabled_modules=enabled_modules,
+    )
+    return synthesize_bidding_conclusions(report)
 
 
 @paid_call_scope
-def build_search_payload(args: argparse.Namespace) -> Dict[str, Any]:
-    search_args: Dict[str, Any] = {"matchKeyword": args.search, "pageSize": args.page_size}
+def build_search_payload(
+    args: argparse.Namespace,
+    *,
+    deep_probe: bool = False,
+    probe_top: int = 10,
+    include_potential: Optional[bool] = None,
+    include_purchase: Optional[bool] = None,
+    product_keywords: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    search_kw = getattr(args, "search", None) or getattr(args, "industry", None) or ""
+    search_args: Dict[str, Any] = {"matchKeyword": search_kw, "pageSize": args.page_size}
     for opt in ("bidding_type", "bidding_region", "pub_start", "pub_end", "search_mode", "purchasing_type", "min_amount", "max_amount"):
         val = getattr(args, opt, None)
         if val not in (None, ""):
@@ -1218,14 +1615,69 @@ def build_search_payload(args: argparse.Namespace) -> Dict[str, Any]:
     search = collect_detail_pages(_safe_call, T_BID_SEARCH, search_args,
                                   get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
                                   max_pages=args.max_pages)
-    core = annotate_search_core(build_core_analysis_search(search), args.search or "")
-    subject = {"enterprise": args.search or "招投标市场", "matchKeyword": args.search, "keywordType": "market_search", "match_raw": args.search or "", "resolved": True, "resolve_reason": "市场检索模式", "filters": search_args}
+    core = annotate_search_core(build_core_analysis_search(search), search_kw)
+    hygiene_audits: List[Dict[str, Any]] = list(core.pop("_hygiene_audits", []))
+    merged_dist_labels = int(core.pop("_merged_dist_labels", 0))
+    subject: Dict[str, Any] = {
+        "enterprise": search_kw or "招投标市场",
+        "matchKeyword": search_kw,
+        "keywordType": "market_search",
+        "match_raw": search_kw,
+        "resolved": True,
+        "resolve_reason": "市场检索模式",
+        "filters": search_args,
+    }
     metrics: List[Dict[str, Any]] = []
     total = _safe_total(search)
     if total is not None:
         metrics.append({"label": "检索命中", "value": str(total), "hint": "本次检索命中招投标公告数"})
     report = apply_content_review(_assemble(subject, core, metrics, dry_run=False, search_mode=True, tool_errors=_failed_tools({"招投标检索": search})))
-    return attach_pagination(report, {"招投标检索": search})
+    report = attach_pagination(report, {"招投标检索": search})
+    _attach_deep_forensics(report, dry_run=False, search_mode=True, deep_probe=deep_probe, probe_top=probe_top)
+
+    legacy_opp = bool(getattr(args, "include_opportunities", False) or getattr(args, "mode", "auto") == "opportunity")
+    pot_on = legacy_opp if include_potential is None else bool(include_potential)
+    pur_on = legacy_opp if include_purchase is None else bool(include_purchase)
+    enabled_modules = {
+        "opportunities_enabled": bool(pot_on or pur_on),
+        "potential_enabled": bool(pot_on),
+        "purchase_enabled": bool(pur_on),
+        "deep_probe_enabled": bool(deep_probe),
+    }
+    report.setdefault("data_source", {})["enabled_modules"] = enabled_modules
+
+    potential_raw = purchase_raw = detail_map = None
+    if pot_on or pur_on:
+        explicit_kws = list(product_keywords or ()) or ([search_kw] if search_kw else [])
+        potential_raw, purchase_raw, detail_map, opp_audits = _collect_optional_opportunities(
+            search_kw,
+            include_potential=pot_on,
+            include_purchase=pur_on,
+            product_keywords=explicit_kws,
+            relevance_terms=explicit_kws,
+            strict_potential_relevance=bool(search_kw and not getattr(args, "industry", None)),
+            industry=getattr(args, "industry", None),
+            bidding_interval=getattr(args, "bidding_interval", None),
+            bidding_region=getattr(args, "bidding_region", None),
+            page_size=args.page_size,
+            subject=report["subject"],
+        )
+        hygiene_audits.extend(opp_audits)
+
+    report["data_source"]["data_hygiene"] = summarize_hygiene(
+        hygiene_audits, merged_dist_labels=merged_dist_labels
+    )
+    report["core_analysis"]["bidding_opportunities"] = build_bidding_opportunity_model(
+        report,
+        potential_raw=potential_raw,
+        purchase_raw=purchase_raw,
+        detail_map=detail_map,
+        search_mode=True,
+        dry_run=False,
+        mode=getattr(args, "mode", "auto"),
+        enabled_modules=enabled_modules,
+    )
+    return synthesize_bidding_conclusions(report)
 
 
 # --------------------------------------------------------------------------- #
@@ -1237,6 +1689,14 @@ def main() -> None:
     parser.add_argument("--enterprise", help="企业全称或关键词（企业报告模式）")
     parser.add_argument("--keyword-type", default="name", help="主体类型：name/nameId/regNumber/socialCreditCode")
     parser.add_argument("--search", help="招投标市场检索关键词（市场检索模式；与 --enterprise 互斥）")
+    parser.add_argument("--mode", choices=["auto", "enterprise", "market", "opportunity"], default="auto", help="分析与交付模式（auto/enterprise/market/opportunity）")
+    parser.add_argument("--industry", help="潜在机会行业过滤（国标行业，如 制造业）")
+    parser.add_argument("--product-keyword", help="指定直采与复购核心产品/标的词（逗号分隔，企业模式未填时自动从高频标的派生）")
+    parser.add_argument("--bidding-interval", help="潜在复购周期过滤（如 1年内/6个月内）")
+    parser.add_argument("--include-opportunities", action="store_true", help="显式启用定期复购潜在商机与直采线索（实盘CLI现已默认开启，保留兼容）")
+    parser.add_argument("--no-opportunities", action="store_true", help="关闭定期复购潜在商机池与直采需求（交付物将彻底隐藏对应模块）")
+    parser.add_argument("--no-potential", action="store_true", help="仅关闭定期复购潜在商机池（交付物中直接隐藏）")
+    parser.add_argument("--no-purchase", action="store_true", help="仅关闭企业自主直采需求（交付物中直接隐藏）")
     parser.add_argument("--bidding-type", help="信息类型，list 字符串，如 '[\"招标公告\",\"中标公告\"]'")
     parser.add_argument("--bidding-region", help="项目地区，list of list 字符串，如 '[[\"福建省\",\"厦门市\"]]'")
     parser.add_argument("--pub-start", help="发布开始日期，如 2024-08-01")
@@ -1252,30 +1712,89 @@ def main() -> None:
     parser.add_argument("--output", help="输出 JSON 路径；省略则打印到 stdout")
     parser.add_argument("--report-output", help="同时输出 HTML 报告（.html）与 Markdown 报告（.md）")
     parser.add_argument("--pdf-output", help="额外输出 PDF 报告（.pdf）；需要 Playwright + Chromium")
+    parser.add_argument("--no-deliverables", action="store_true", help="跳过 CRM Excel、雷达交互看板与速报 Markdown")
+    parser.add_argument("--no-deep-probe", action="store_true", help="关闭跨MCP招中标股权穿透与疑似串标深度取证（交付物将隐藏L4取证页与卡片）")
+    parser.add_argument("--probe-top", type=int, default=10, help="L4跨MCP关联穿透与详情补采的核心主体上限（默认10）")
     args = parser.parse_args()
 
-    if not args.enterprise and not args.search:
+    if not args.enterprise and not args.search and not (args.mode == "opportunity" and args.industry):
         raise SystemExit("请提供 --enterprise（企业报告）或 --search（市场检索）")
     if args.enterprise and args.search:
         raise SystemExit("--enterprise 与 --search 互斥，请二选一")
     if args.max_pages is not None and args.max_pages < 1:
         raise SystemExit("--max-pages 必须为正整数")
 
-    search_mode = bool(args.search) and not args.dry_run
+    search_mode = bool(args.search or (args.mode == "opportunity" and not args.enterprise)) and not args.dry_run
+    deep_probe_enabled = not args.no_deep_probe
+    deep_probe = deep_probe_enabled and (not args.dry_run)
+    probe_top = max(0, int(args.probe_top))
+    pot_enabled = (not args.no_opportunities) and (not args.no_potential)
+    pur_enabled = (not args.no_opportunities) and (not args.no_purchase)
+    explicit_product_kws = [
+        x.strip() for x in re.split(r"[,，、;；]+", str(args.product_keyword or "")) if x.strip()
+    ]
+
     if args.dry_run:
-        payload = build_dry_run_payload(args.enterprise or args.search or "", args.keyword_type, bool(args.search))
-    elif args.search:
-        payload = build_search_payload(args)
+        payload = build_dry_run_payload(
+            args.enterprise or args.search or args.industry or "",
+            args.keyword_type,
+            bool(args.search),
+            mode=args.mode,
+            potential_enabled=pot_enabled,
+            purchase_enabled=pur_enabled,
+            deep_probe_enabled=deep_probe_enabled,
+        )
+    elif args.search or (args.mode == "opportunity" and not args.enterprise):
+        payload = build_search_payload(
+            args,
+            deep_probe=deep_probe,
+            probe_top=probe_top,
+            include_potential=pot_enabled,
+            include_purchase=pur_enabled,
+            product_keywords=explicit_product_kws,
+        )
     else:
-        payload = build_payload(args.enterprise, args.keyword_type, args.page_size, args.planned_page_size, args.max_pages)
+        payload = build_payload(
+            args.enterprise,
+            args.keyword_type,
+            args.page_size,
+            args.planned_page_size,
+            args.max_pages,
+            include_opportunities=pot_enabled or pur_enabled,
+            include_potential=pot_enabled,
+            include_purchase=pur_enabled,
+            product_keywords=explicit_product_kws,
+            industry=args.industry,
+            bidding_interval=args.bidding_interval,
+            bidding_region=args.bidding_region,
+            mode=args.mode,
+            deep_probe=deep_probe,
+            probe_top=probe_top,
+        )
 
     payload = prepare_draft(payload)
+
+    deliv_dir: Optional[pathlib.Path] = None
+    if not args.no_deliverables:
+        if args.report_output:
+            base_d = pathlib.Path(args.report_output).expanduser()
+            deliv_dir = base_d.parent
+        elif args.output:
+            deliv_dir = pathlib.Path(args.output).expanduser().parent
+        if deliv_dir is not None:
+            generate_deliverables(payload, deliv_dir)
 
     if args.output:
         out = pathlib.Path(args.output).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json_dumps(payload, pretty=True), encoding="utf-8")
-        print_json({"ok": True, "json": str(out), "dry_run": args.dry_run, "search_mode": search_mode})
+        print_json({
+            "ok": True,
+            "json": str(out),
+            "dry_run": args.dry_run,
+            "search_mode": search_mode,
+            "deliverables": payload.get("deliverables", []),
+        })
     else:
         print_json(payload)
 
@@ -1290,7 +1809,15 @@ def main() -> None:
             pdf_path = pathlib.Path(args.pdf_output).expanduser()
             pdf_path.parent.mkdir(parents=True, exist_ok=True)
             html_to_pdf(render_html(payload), str(pdf_path))
-        print_json({"ok": True, "html": str(html_path), "markdown": str(md_path), "pdf": str(pdf_path) if args.pdf_output else None, "dry_run": args.dry_run, "search_mode": search_mode})
+        print_json({
+            "ok": True,
+            "html": str(html_path),
+            "markdown": str(md_path),
+            "pdf": str(pdf_path) if args.pdf_output else None,
+            "deliverables": payload.get("deliverables", []),
+            "dry_run": args.dry_run,
+            "search_mode": search_mode,
+        })
 
 
 if __name__ == "__main__":

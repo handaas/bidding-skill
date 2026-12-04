@@ -148,3 +148,29 @@ product_id：`66f3d8c064bd2be52d68a134`。
 ## 市场检索编排
 
 `bid_bigdata_bid_search`（独立流程，非企业主体）→ 检索明细。
+
+---
+
+## 增量扩展工具（运行时 `list_tools` 自动探测）
+
+以下 4 个工具已在最新版 `bidding-mcp-server` 中增量上线，仅在传入 `--include-opportunities` 或 `--mode opportunity` 时按需探测并调用；若连接旧版远端 MCP 未包含以下工具，脚本自动跳过且不影响基础主流程：
+
+### 8. `bid_bigdata_potential_opportunities` — 潜在投标企业统计（定期复购商机）
+- product_id：`66d5b7e1537c3f61d646c4d8`
+- 入参：`matchKeyword`、`biddingRegion`、`industry`、`projectType`、`enterpriseType`、`biddingInterval`、`biddingStartTime`、`biddingEndTime`、`pageIndex`、`pageSize`
+- 返回关键字段：`name`、`nameId`、`projectType`、`biddingInterval`、`biddingIntervalMonth`、`nextPurchaseDate`、`recent3TimesDate`、`biddingCount`、`avgTotalVolume`、`latestBiddingAmount`、`latestBiddingTitle`、`latestBiddingTime`、`latestBiddingAnncId`、`subjectMatter`
+
+### 9. `bid_bigdata_purchase_search` — 企业自主采购信息检索
+- product_id：`66d5b7e1537c3f61d646c588`
+- 入参：`matchKeyword`、`purchaseAddress`、`publishStartDate`、`publishEndDate`、`pageIndex`、`pageSize`
+- 返回关键字段：`purchaseId`、`title`、`productNameList`、`purchaseAddress`、`quantity`、`unit`、`publishDate`、`endDate`
+
+### 10. `bid_bigdata_bidding_detail` — 招投标公告详情
+- product_id：`66bf124bf134a4c21b4fc367`
+- 入参：`matchKeyword`（公告 id `biddingId`）
+- 用途：按需对高优先潜在商机补充招标/代理联系线索。
+
+### 11. `bid_bigdata_purchase_detail` — 采购公告详情
+- product_id：`66d5b7e1537c3f61d646c59a`
+- 入参：`matchKeyword`（采购公告 id `purchaseId`）
+- 用途：补充 `purchaser`、`deliveryRegion`、`pageContent` 正文摘要。

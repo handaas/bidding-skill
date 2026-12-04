@@ -152,16 +152,17 @@ python scripts/compose_report.py \
   --pdf-output output/report.pdf
 ```
 
-同时产出四个文件：
+同时产出标准研究报告与面向招投标机会挖掘场景的高价值交付套件：
 
 | 文件 | 说明 |
 | --- | --- |
-| `output/report.html` | 浏览器直接打开，无需 Node / 服务器 / 网络；图表先显示内嵌静态 SVG，允许 JavaScript 时增强 tooltip / 图例交互 |
-| `output/report.md` | Markdown 格式，适合放入 Wiki / 文档系统 |
-| `output/report.json` | 结构化原始数据，适合二次处理 |
+| `output/招投标商机作战台账_<对象>.xlsx` | CRM 作战与取证台账（默认 7 Sheet：总览与口径 / 定期复购潜在商机池 / 公告与拟建明细 / 采购方聚合 / 分页口径 / 长期中标与铁三角分析 / 股权关联与疑似串标取证），内置 Excel 公式与跟进状态下拉校验；按需关闭的可选模块对应 Sheet 与指标行自动隐藏，绝不留空壳 |
+| `output/标讯机会雷达看板_<对象>.html` | 纯离线交互雷达大屏（离线 ECharts 静态 SVG + 甲乙方关联网络 SVG + 长期中标/招中标穿透/疑似串标取证面板 + 多维筛选 + CSV 导出 + 暗夜/晴空切换），零外部 CDN |
+| `output/标讯机会速报_<对象>.md` | 企微/飞书群直接转发的高信息密度商机与异常取证速报（按启用模块自动编号，关闭模块自动隐藏） |
+| `output/report.html` / `output/report.md` / `output/report.json` | 向后兼容的标准研究报告（HTML 含静态优先 SVG 图表，JSON 含 `data_hygiene` 清洗审计与 `enabled_modules`） |
 | `output/report.pdf` | 打印友好版，需安装 Playwright；含图表的生成另需 Node.js |
 
-HTML 打开时先显示生成期内嵌的静态 SVG 图表，无需 JavaScript；允许 JavaScript 时再以 ECharts 增强 tooltip、图例等交互，交互失败仍保留静态图表。静态优先渲染不保证会剥离 SVG / 图片或只展示 HTML 源码的平台能显示图表。
+> 实盘 CLI 默认开启定期复购商机池与企业自主直采线索（自动从高频招标/中标标的派生检索词，亦可用 `--product-keyword` / `--industry` 指定）以及 L4 跨企业穿透（`--probe-top 10`）；支持 `--no-opportunities` / `--no-potential` / `--no-purchase` / `--no-deep-probe` 按需关闭并在全部交付物中直接隐藏对应模块；若仅需旧版标准报告三件套，可追加 `--no-deliverables`。HTML 打开时先显示生成期内嵌的静态 SVG 图表，无需 JavaScript；允许 JavaScript 时再以 ECharts 增强 tooltip、图例等交互，交互失败仍保留静态图表。静态优先渲染不保证会剥离 SVG / 图片或只展示 HTML 源码的平台能显示图表。
 
 ### 重渲染已有 JSON
 
