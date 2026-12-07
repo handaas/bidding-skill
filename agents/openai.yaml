@@ -1,4 +1,9 @@
 interface:
-  display_name: "招投标项目机会挖掘"
-  short_description: "基于 HandaaS 标讯大数据 MCP，产出招投标 CRM 商机台账 (.xlsx)、交互式标讯机会雷达看板 (.html)、IM 机会速报 (.md) 及标准审校报告。"
-  default_prompt: "使用 $bidding-skill 挖掘「企业名称或关键词」的招投标与定期复购商机，产出招投标商机作战台账(.xlsx)、标讯机会雷达看板(.html)、机会速报(.md)与标准报告。"
+  display_name: "招投标机会挖掘与决策分析（V2）"
+  short_description: "V2 高质量交付物驱动：招标/中标双视角画像、AI 潜在机会排雷、L3+L4 取证与单一旗舰双态决策看板"
+  default_prompt: >-
+    严格执行 bidding-skill V2 三步脚本闭环：
+    1) 先视情况轻量澄清（附(推荐)项）；
+    2) 运行 python3 <SKILL_DIR>/scripts/collect_data.py 采集清洗并输出 data.json；
+    3) 结合 data.json 编写 ai_insights.json（含 executive_highlights 与 opportunity_analysis）发挥 AI 推理优势；
+    4) 运行 python3 <SKILL_DIR>/scripts/build_deliverables.py 编译单一旗舰双态 HTML（交互+打印A4）、CRM Excel 作战台账、IM 速报与可选 PDF，并确保内置 verify_gate.py 返回 ok:true（严禁产出旧版 report.html/report.md、草稿黄条或“不能据此推断总体”等甩锅文案）。
