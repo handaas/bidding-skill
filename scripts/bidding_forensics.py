@@ -452,7 +452,7 @@ def _build_dry_run_forensics(subject_name: str, search_mode: bool) -> Dict[str, 
             }
         ],
         "probe_errors": [],
-        "methodology": "【样例演练】展示 L3 长期多次中标/铁三角/异常门槛检测与 L4 跨工商股权/串标穿透数据结构。",
+        "methodology": "【样例演练】展示长期多次中标/铁三角/异常门槛检测与工商股权/串标关联核查数据结构。",
     }
 
 
@@ -815,7 +815,7 @@ def build_bidding_forensics(
         "probed_profiles": probed_profiles_rows,
         "probe_errors": probe_errors,
         "methodology": (
-            "融合 L3 标讯明细/正文候选人深度统计与 L4 跨企业工商 4 级穿透/高管/同址同电/风险核查；"
+            "融合标讯明细/正文候选人深度统计与跨企业工商 4 级股权/高管/同址同电/风险核查；"
             "严格区分「集团内关联单位同标（《招投标法实施条例》第34条核查）」与「外部隐蔽关联疑似串标」，"
             "均标注客观证据链与关注等级，用于辅助合规初筛与原件核验。"
         ),

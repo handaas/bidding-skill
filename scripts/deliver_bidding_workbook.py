@@ -178,7 +178,7 @@ def build_bidding_workbook(payload: Mapping[str, Any], output_path: pathlib.Path
     ws1.views.sheetView[0].showGridLines = True
     _set_col_widths(ws1, {1: 24, 2: 28, 3: 54, 4: 24})
 
-    ws1["A1"] = f"{model.get('subject_name', '招投标')} · 招投标商机作战台账"
+    ws1["A1"] = f"{model.get('subject_name', '招投标')} · 招投标商机跟进台账"
     ws1["A1"].font = TITLE_FONT
     ws1.merge_cells("A1:D1")
     ws1.row_dimensions[1].height = 30
@@ -301,7 +301,7 @@ def build_bidding_workbook(payload: Mapping[str, Any], output_path: pathlib.Path
             1: 12, 2: 28, 3: 16, 4: 24, 5: 18, 6: 16, 7: 26,
             8: 12, 9: 16, 10: 16, 11: 30, 12: 14, 13: 24, 14: 14, 15: 18, 16: 26, 17: 26, 18: 20,
         })
-        ws2["A1"] = "AI 潜在机会研判、定期复购潜在商机池与企业直采需求"
+        ws2["A1"] = "周期复购与潜在商机研判、定期复购商机池与企业直采需求"
         ws2["A1"].font = TITLE_FONT
         ws2.merge_cells("A1:R1")
         kw_note = f"｜直采/匹配检索词：{'、'.join(derived_kws)}" if derived_kws else ""
@@ -319,10 +319,10 @@ def build_bidding_workbook(payload: Mapping[str, Any], output_path: pathlib.Path
         # Section 1: AI 潜在机会综合研判
         prio_cards = [c for c in (ai_opp.get("priority_opportunities") or []) if isinstance(c, Mapping)]
         if prio_cards:
-            ws2.cell(row=cur2, column=1, value="一、AI 潜在机会综合研判（融合双画像与重复/异常排雷）").font = BOLD_FONT
+            ws2.cell(row=cur2, column=1, value="一、周期复购与潜在商机综合研判（融合双画像与重复/异常核查）").font = BOLD_FONT
             _style_header(ws2, cur2 + 1, [
                 "优先级", "机会主题", "目标对象", "信号来源", "可信度",
-                "需求动因与证据链", "AI 切入策略与建议", "风险与排雷提示",
+                "需求动因与证据链", "跟进建议", "风险提示",
             ], fill=NAVY_FILL)
             ai_rows = [
                 [
@@ -642,7 +642,7 @@ def build_bidding_workbook(payload: Mapping[str, Any], output_path: pathlib.Path
     cur5 = _write_rows(ws5, cur5 + 2, p_desc_rows or [["-", "无记录", "", "", "", "", ""]])
 
     pag_start = cur5 + 1
-    _style_header(ws5, pag_start, ["接口/产品", "上游总量", "请求页数", "取得条数", "未纳入条数", "完整性", "停止原因"], fill=SUB_FILL)
+    _style_header(ws5, pag_start, ["接口/产品", "公开记录总量", "请求页数", "取得条数", "未纳入条数", "完整性", "停止原因"], fill=SUB_FILL)
     if pagination:
         pag_rows = []
         for pg in pagination:
@@ -694,7 +694,7 @@ def build_bidding_workbook(payload: Mapping[str, Any], output_path: pathlib.Path
     ws6["A1"].font = TITLE_FONT
     ws6.merge_cells("A1:H1")
     ws6["A2"] = (
-        f"{forensics.get('methodology') or 'L3 域内招投标深化统计分析。'} "
+        f"{forensics.get('methodology') or '招投标域内深化统计分析。'} "
         "｜读表注释：若某甲方在本次样本中仅出现 1 次，“占该甲方比例”显示为 100.0%（标为“单次中标样本”），评估长期合作黏性请优先关注“中标次数 ≥ 2”的跨年配对。"
     )
     ws6["A2"].font = MUTED_FONT

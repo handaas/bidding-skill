@@ -9,7 +9,7 @@ Enforces the V2 deliverable-first contract across ANY host agent
   - Zero legacy V1 artifacts (`report.html` / `report.md`) and zero legacy/buck-passing
     phrases (`不能据此推断总体`, `明细含未完整采集的来源`, `MCP 回数质检与清洗`,
     `数据草稿（待AI语义审校）`, `严禁将样本金额`).
-  - Domain-native CRM Excel (`招投标商机作战台账_*.xlsx`) & IM Brief (`标讯机会速报_*.md`)
+  - Domain-native Excel (`招投标商机跟进台账_*.xlsx`) & Brief (`标讯机会速报_*.md`)
     plus structured `data.json`.
 """
 from __future__ import annotations
@@ -75,7 +75,84 @@ FORBIDDEN_PHRASES = (
     "明细含未完整采集的来源",
     "数据草稿（待AI语义审校）",
     "严禁将样本金额",
+    "V2 旗舰",
+    "旗舰出版级",
+    "出版级",
+    "作战驾驶舱",
+    "按需模块直隐",
+    "未选即直隐",
+    "零空壳",
+    "严禁甩锅",
+    "草稿黄条",
+    "宿主 AI",
+    "跨源核验",
+    "跨源穿透",
+    "上游开放标记",
+    "-公开数据源",
+    "AI 潜在机会",
+    "AI 机会排雷",
+    "多因子智能研判",
+    "客户心智占位",
+    "商业落地抓手",
 )
+
+_VISIBLE_TIER_LEAK_RE = re.compile(r"(?:(?:穿透|核验|核查|投资|股东|关联|风控|传导|取证)\s*[（(]L[1-4][)）]|(?<![A-Za-z0-9/-])L[34](?![店层楼号铺室区座馆期门])(?=[\u4e00-\u9fff]{2}))")
+
+def _find_visible_tier_leaks(text: str) -> List[str]:
+    if not text:
+        return []
+    hits: List[str] = []
+    for m in _VISIBLE_TIER_LEAK_RE.finditer(text):
+        s = max(0, m.start() - 8)
+        e = min(len(text), m.end() + 12)
+        frag = " ".join(text[s:e].split())
+        if frag not in hits:
+            hits.append(frag)
+        if len(hits) >= 4:
+            break
+    return hits
+
+
+def _check_cross_file_consistency(
+    data: Dict[str, Any],
+    *,
+    md_text: str,
+    html_text: str,
+    errors: List[str],
+    checks: Dict[str, Any],
+) -> None:
+    """Verify data.json metrics and dry_run flag match rendered Markdown & HTML deliverables."""
+    ds = data.get("data_source") or {}
+    is_dry = bool(ds.get("dry_run"))
+    if not is_dry:
+        if md_text and "样例演练" in md_text:
+            errors.append("速报 Markdown 残留演练占位文本（样例演练），与实采 data.json 不一致")
+        if html_text and "样例演练" in html_text:
+            errors.append("HTML 报告残留演练占位文本（样例演练），与实采 data.json 不一致")
+
+    metrics = [m for m in (data.get("metrics") or []) if isinstance(m, dict)]
+    checked = 0
+    mismatches: List[str] = []
+    if md_text and metrics:
+        for m in metrics:
+            lbl = str(m.get("label") or "").strip()
+            val = str(m.get("value") or "").strip()
+            if not lbl or not val or val in ("-", "0", "0 条", "0 家"):
+                continue
+            checked += 1
+            # Check raw value or comma-formatted/stripped number presence in md
+            val_compact = val.replace(",", "")
+            md_compact = md_text.replace(",", "")
+            if val not in md_text and val_compact not in md_compact:
+                mismatches.append(f"{lbl}={val}")
+            if checked >= 3:
+                break
+    checks["cross_file_metrics_checked"] = checked
+    if mismatches and checked > 0 and len(mismatches) == checked:
+        errors.append(
+            f"速报 Markdown 与 data.json 核心指标不一致（疑似未重新生成旧速报）：{'、'.join(mismatches)}"
+        )
+
 
 FORBIDDEN_LEGACY_FILES = (
     "report.html",
@@ -105,7 +182,7 @@ def verify_directory(
     data_json = _find_first(out_dir, "data.json") or _find_first(out_dir, "*.json")
     cockpit_html = _find_first(out_dir, "标讯机会决策看板_*.html")
     brief_md = _find_first(out_dir, "标讯机会速报_*.md")
-    xlsx_file = _find_first(out_dir, "招投标商机作战台账_*.xlsx")
+    xlsx_file = _find_first(out_dir, "招投标商机跟进台账_*.xlsx")
     docx_file = _find_first(out_dir, "招投标商机与合规取证专报_*.docx") or _find_first(out_dir, "*.docx")
     pdf_file = _find_first(out_dir, "标讯机会决策看板_*.pdf")
 
@@ -160,6 +237,9 @@ def verify_directory(
         meta_leaks = _find_visible_skill_meta_leaks(visible_txt)
         if meta_leaks:
             errors.append(f"{label} 残留 Skill 自述/工程元描述：{'；'.join(meta_leaks)}")
+        tier_leaks = _find_visible_tier_leaks(visible_txt)
+        if tier_leaks:
+            errors.append(f"{label} 残留内部层级标签：{'；'.join(tier_leaks)}")
         for req in ("口径与边界", "数据范围", "参考依据", "需要注意的点"):
             if req not in txt:
                 errors.append(f"{label} 缺少正式口径项：{req}")
@@ -167,8 +247,8 @@ def verify_directory(
             for req in ("招标画像", "中标画像"):
                 if req not in txt:
                     errors.append(f"{label} 缺少双视角画像：{req}")
-        if opp_enabled and "AI 潜在机会" not in txt:
-            errors.append(f"{label} 缺少 AI 潜在机会分析板块")
+        if opp_enabled and "周期复购与潜在商机" not in txt:
+            errors.append(f"{label} 缺少周期复购与潜在商机分析板块")
         if not opp_enabled and is_html and "定期复购潜在商机池" in txt:
             errors.append(f"{label} 已关闭商机模块但仍渲染了商机池空壳")
         if "术语注释" not in txt and "名词解释" not in txt:
@@ -193,6 +273,14 @@ def verify_directory(
 
     _check_text("cockpit_html", cockpit_html, is_html=True)
     _check_text("brief_md", brief_md, is_html=False)
+    if data_json and data_json.is_file():
+        _check_cross_file_consistency(
+            data,
+            md_text=brief_md.read_text(encoding="utf-8") if (brief_md and brief_md.is_file()) else "",
+            html_text=_strip_html_for_text(cockpit_html.read_text(encoding="utf-8")) if (cockpit_html and cockpit_html.is_file()) else "",
+            errors=errors,
+            checks=checks,
+        )
 
     if xlsx_file and xlsx_file.is_file():
         try:
@@ -226,6 +314,12 @@ def verify_directory(
             meta_leaks = _find_visible_skill_meta_leaks(x_joined)
             if meta_leaks:
                 errors.append(f"Excel 台账残留 Skill 自述/工程元描述：{'；'.join(meta_leaks)}")
+            tier_leaks = _find_visible_tier_leaks(x_joined)
+            if tier_leaks:
+                errors.append(f"Excel 台账残留内部层级标签：{'；'.join(tier_leaks)}")
+            for bad in FORBIDDEN_PHRASES:
+                if bad in x_joined:
+                    errors.append(f"Excel 台账残留禁用文案：{bad}")
         except Exception as exc:
             errors.append(f"Excel 校验失败：{exc}")
 
@@ -262,6 +356,12 @@ def verify_directory(
             meta_leaks = _find_visible_skill_meta_leaks(d_joined)
             if meta_leaks:
                 errors.append(f"Word 专报残留 Skill 自述/工程元描述：{'；'.join(meta_leaks)}")
+            tier_leaks = _find_visible_tier_leaks(d_joined)
+            if tier_leaks:
+                errors.append(f"Word 专报残留内部层级标签：{'；'.join(tier_leaks)}")
+            for bad in FORBIDDEN_PHRASES:
+                if bad in d_joined:
+                    errors.append(f"Word 专报残留禁用文案：{bad}")
             for req in ("口径与边界", "数据范围", "参考依据", "需要注意的点", "数据问题发现以及处理方式", "术语注释"):
                 if req not in d_joined:
                     errors.append(f"Word 专报缺少必需板块或口径项：{req}")
@@ -269,8 +369,8 @@ def verify_directory(
                 for req in ("招标画像", "中标画像"):
                     if req not in d_joined:
                         errors.append(f"Word 专报缺少双视角画像：{req}")
-            if opp_enabled and "AI 潜在机会" not in d_joined:
-                errors.append("Word 专报缺少 AI 潜在机会板块")
+            if opp_enabled and "周期复购与潜在商机" not in d_joined:
+                errors.append("Word 专报缺少周期复购与潜在商机板块")
             if not opp_enabled and "经排雷有效定期复购甲方池" in d_joined:
                 errors.append("Word 专报已关闭商机模块但仍渲染了复购商机空壳")
         except Exception as exc:

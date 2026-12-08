@@ -4,7 +4,7 @@
 Zero draft banners, zero legacy A4 report.html / report.md duplication.
 Produces one cohesive V2 delivery bundle in `--output-dir`:
   1. 标讯机会决策看板_<主体>.html      — Single Flagship Dual-Mode HTML (Interactive + A4 Print/PDF)
-  2. 招投标商机作战台账_<主体>.xlsx     — 5–7 Sheet CRM Workbook
+  2. 招投标商机跟进台账_<主体>.xlsx     — 5–7 Sheet CRM Workbook
   3. 招投标商机与合规取证专报_<主体>.docx — Editable Bid-Decision & Compliance Review Word Memo
   4. 标讯机会速报_<主体>.md             — Executive IM Brief
   5. data.json                          — Structured dataset (with AI insights merged if provided)
@@ -159,7 +159,7 @@ def _refresh_v2_model_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
     if isinstance(opp.get("forensics"), dict):
         opp["forensics"]["methodology"] = (
-            "融合 L3 标讯明细/正文候选人深度统计与 L4 跨企业工商 4 级穿透/高管/同址同电/风险核查；"
+            "融合标讯明细/正文候选人深度统计与跨企业工商 4 级股权/高管/同址同电/风险核查；"
             "严格区分「集团内关联单位同标（《招投标法实施条例》第34条核查）」与「外部隐蔽关联疑似串标」，"
             "均标注客观证据链与关注等级，用于辅助合规初筛与原件核验。"
         )
@@ -207,7 +207,7 @@ def compile_deliverables(
     safe_name = _safe_filename(str(subject.get("enterprise") or subject.get("match_raw") or "招投标市场"))
 
     cockpit_path = out_dir / f"标讯机会决策看板_{safe_name}.html"
-    xlsx_path = out_dir / f"招投标商机作战台账_{safe_name}.xlsx"
+    xlsx_path = out_dir / f"招投标商机跟进台账_{safe_name}.xlsx"
     docx_path = out_dir / f"招投标商机与合规取证专报_{safe_name}.docx"
     brief_path = out_dir / f"标讯机会速报_{safe_name}.md"
     data_path = out_dir / "data.json"
@@ -221,14 +221,14 @@ def compile_deliverables(
 
     deliverables: List[Dict[str, str]] = [
         {"kind": "cockpit_html", "title": "标讯机会决策看板（交互+打印A4）", "path": str(cockpit_path)},
-        {"kind": "xlsx", "title": "招投标商机作战台账（CRM）", "path": str(xlsx_path)},
+        {"kind": "xlsx", "title": "招投标商机跟进台账（Excel）", "path": str(xlsx_path)},
         {"kind": "docx", "title": "招投标商机与合规取证专报（Word可编辑）", "path": str(docx_path)},
-        {"kind": "brief_md", "title": "标讯机会速报（IM直发）", "path": str(brief_path)},
+        {"kind": "brief_md", "title": "标讯机会速报（摘要）", "path": str(brief_path)},
         {"kind": "data_json", "title": "结构化分析数据包", "path": str(data_path)},
     ]
     if emit_pdf:
         cockpit_html_to_pdf(cockpit_html, pdf_path)
-        deliverables.append({"kind": "pdf", "title": "标讯机会决策报告（出版级A4 PDF）", "path": str(pdf_path)})
+        deliverables.append({"kind": "pdf", "title": "标讯机会决策报告（A4 PDF）", "path": str(pdf_path)})
 
     bundle["deliverables"] = deliverables
     data_path.write_text(json_dumps(bundle, pretty=True), encoding="utf-8")

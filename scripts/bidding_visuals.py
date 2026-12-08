@@ -32,13 +32,17 @@ _LEGACY_BUCK_PASSING_REPLACEMENTS = (
     ("不能据此推断总体", ""),
     (
         "，严禁将样本金额当作企业全量营收",
-        "；金额指标为展示样本已披露金额统计，企业全量体量请结合上游趋势总量综合研判",
+        "；金额指标为展示样本已披露金额统计，企业全量体量请结合公开历史趋势总量综合研判",
     ),
 )
 
 
 _MCP_JARGON_PATTERNS = (
+    (re.compile(r"\btrademark-(?:mcp(?:-server)?|公开数据源)\b", re.I), "公开商标记录"),
+    (re.compile(r"\bpatent-(?:mcp(?:-server)?|公开数据源)\b", re.I), "公开专利记录"),
+    (re.compile(r"\bqualification-(?:mcp(?:-server)?|公开数据源)\b", re.I), "公开资质记录"),
     (re.compile(r"\b[a-z]+(?:-[a-z]+)*-mcp-server(?:（[^）]*）)?", re.I), "专项公开数据服务"),
+    (re.compile(r"\b[a-z]+(?:-[a-z]+)*-公开数据源\b", re.I), "公开数据记录"),
     (re.compile(r"(?:单\s*MCP\s*内化|单\s*MCP)", re.I), "专项数据"),
     (re.compile(r"MCP\s*首步(?:数据)?质检(?:清洗)?", re.I), "首步数据核查"),
     (re.compile(r"MCP\s*实采", re.I), "公开数据实采"),
@@ -589,7 +593,7 @@ def _render_play_cards(priority_cards: Sequence[Mapping[str, Any]]) -> str:
             '</div>'
             '<div class="bv-play-body">'
             f'<div class="bv-play-ev"><strong>需求动因与证据链：</strong>{highlight_conclusion_html(c.get("需求动因与证据链") or "-")}</div>'
-            f'<div class="bv-play-act">▸ <strong>AI 切入策略：</strong>{highlight_conclusion_html(c.get("AI 切入策略与建议") or "-")}</div>'
+            f'<div class="bv-play-act">▸ <strong>跟进建议：</strong>{highlight_conclusion_html(c.get("AI 切入策略与建议") or "-")}</div>'
             f'<div class="bv-play-risk"><strong>风险与排雷提示：</strong>{highlight_conclusion_html(c.get("风险与排雷提示") or "-")}</div>'
             '</div>'
             '</article>'
@@ -674,7 +678,7 @@ def render_ai_opportunity_html(
     hero_html = (
         '<div class="bv-ai-hero">'
         '<div class="bv-ai-head">'
-        f'<span class="bv-ai-pill">{_esc(ai_opp.get("analysis_mode") or "AI 多维融合研判（已排雷）")}</span>'
+        f'<span class="bv-ai-pill">{_esc(ai_opp.get("analysis_mode") or "多维规则评估（已核查）")}</span>'
         f'<span style="font-size:11.5px;opacity:.85;">融合：双侧画像 + 拟建审批 + 在期直采 + 去噪周期复购</span>'
         '</div>'
         f'<div class="bv-ai-exec">{highlight_conclusion_html(ai_opp.get("executive_judgment") or "已完成多维标讯机会筛选与异常周期排雷。")}</div>'
@@ -713,7 +717,7 @@ def render_ai_opportunity_html(
         '<div class="bv-subtabs">'
         '<div class="bv-tab-group" id="bvOppTabs">'
         '<button type="button" class="bv-tab-btn active" data-opp-tab="all">全部全景</button>'
-        f'<button type="button" class="bv-tab-btn" data-opp-tab="plays">AI 分级机会 ({len(prio_cards)})</button>'
+        f'<button type="button" class="bv-tab-btn" data-opp-tab="plays">分级潜在商机 ({len(prio_cards)})</button>'
         + (f'<button type="button" class="bv-tab-btn" data-opp-tab="repeat">定期复购潜在商机池 ({len(valid_pot)})</button>' if pot_on else "")
         + (f'<button type="button" class="bv-tab-btn" data-opp-tab="purchase">企业直采线索 ({len(active_pur)}/{len(purchases)})</button>' if pur_on else "")
         + (f'<button type="button" class="bv-tab-btn" data-opp-tab="traps">异常排雷清单 ({len(rejected_rows)})</button>' if rejected_rows else "")
@@ -831,12 +835,12 @@ def render_ai_opportunity_markdown(opp_model: Mapping[str, Any]) -> str:
         return ""
     lines = []
     if ai_opp.get("executive_judgment"):
-        lines.append(f"> **AI 综合研判**：{highlight_conclusion_markdown(ai_opp['executive_judgment'])}\n")
+        lines.append(f"> **商机综合研判**：{highlight_conclusion_markdown(ai_opp['executive_judgment'])}\n")
     for w in (ai_opp.get("data_distortion_warnings") or []):
         lines.append(f"- **排雷警示**：{highlight_conclusion_markdown(w)}")
     cards = [c for c in (ai_opp.get("priority_opportunities") or []) if isinstance(c, Mapping)]
     if cards:
-        lines.append("\n| 优先级 | 机会主题 | 目标对象 | 可信度 | 需求动因与证据链 | AI 切入策略与建议 | 风险与排雷提示 |")
+        lines.append("\n| 优先级 | 机会主题 | 目标对象 | 可信度 | 需求动因与证据链 | 跟进建议 | 风险提示 |")
         lines.append("| --- | --- | --- | --- | --- | --- | --- |")
         for c in cards:
             vals = [str(c.get(k) or "-").replace("|", "\\|") for k in (
@@ -979,7 +983,7 @@ def render_forensic_cards_html(
         f'<div class="bv-trap-grid">{anom_cards}</div></div>'
     )
 
-    return f'<div class="bv-wrap">{kpi_cards}{network_svg}<div class="bv-note"><strong>取证层级说明：</strong><strong>L3 域内取证</strong>基于招投标公告本身的多次中标、代理铁三角（甲方×代理×中标方高频共现）、超短截标窗口与金额门槛贴边分析；<strong>L4 跨工商穿透</strong>联动工商登记、1–4 级股权图谱、董监高及司法风险核查潜在关联。其中“同集团关联单位同标”须对照《中华人民共和国招标投标法实施条例》第34条核验是否参投同一标段或经批准联合体，不得直接等同于外部违法围串标。</div>{tabs}{links_pane}{repeats_pane}{anomalies_pane}</div>'
+    return f'<div class="bv-wrap">{kpi_cards}{network_svg}<div class="bv-note"><strong>取证层级说明：</strong><strong>标讯域内取证</strong>基于招投标公告本身的多次中标、代理铁三角（甲方×代理×中标方高频共现）、超短截标窗口与金额门槛贴边分析；<strong>工商股权关联核查</strong>联动工商登记、1–4 级股权图谱、董监高及司法风险核查潜在关联。其中“同集团关联单位同标”须对照《中华人民共和国招标投标法实施条例》第34条核验是否参投同一标段或经批准联合体，不得直接等同于外部违法围串标。</div>{tabs}{links_pane}{repeats_pane}{anomalies_pane}</div>'
 
 
 # --------------------------------------------------------------------------- #
@@ -1022,11 +1026,11 @@ def notice_type_badge_html(info_type: Any) -> str:
 BIDDING_GLOSSARY: List[tuple[str, str]] = [
     (
         "CR3 集中度（全量占比 vs 返回项内）",
-        "前 3 大标的/区域合计占比。标注“全量占比”时分母为上游全部历史标的，大型综合集团业务分散，单一品类占比常低于 5%，CR3 偏低恰恰反映业务多元化；标注“返回项内”时分母仅为当前返回统计项合计，不代表全国全量份额。",
+        "前 3 大标的/区域合计占比。标注“全量占比”时分母为公开登记全部历史标的，大型综合集团业务分散，单一品类占比常低于 5%，CR3 偏低恰恰反映业务多元化；标注“返回项内”时分母仅为当前返回统计项合计，不代表全国全量份额。",
     ),
     (
         "全量历史统计 vs 抽样明细样本",
-        "“历史招标/中标总量、标的/金额/区域分布、年度趋势”来自上游全量历史统计聚合；“Q1–Q4 季度节奏、合作方/客群结构、展示金额合计与标讯交互台账”来自本次分页采集的近期明细样本。两者统计基数不同，阅读时建议分层对照：总量趋势看全量，单笔特征看样本。",
+        "“历史招标/中标总量、标的/金额/区域分布、年度趋势”来自公开登记全量历史统计聚合；“Q1–Q4 季度节奏、合作方/客群结构、展示金额合计与标讯交互台账”来自本次分页采集的近期明细样本。两者统计基数不同，阅读时建议分层对照：总量趋势看全量，单笔特征看样本。",
     ),
     (
         "不完整年度（* 标注）与同比口径",
@@ -1049,8 +1053,8 @@ BIDDING_GLOSSARY: List[tuple[str, str]] = [
         "在本次抽样采集的该甲方中标记录中，该乙方中标次数所占比例。当某甲方在当前样本内仅出现 1 次时，该比例显示为 100.0%（标为“单次中标样本”），表示当前样本内仅有 1 条记录；评估长期合作黏性请优先关注“中标次数 ≥ 2”的跨年配对。",
     ),
     (
-        "L3 域内取证、L4 股权穿透与条例第34条",
-        "L3 聚焦标讯自身规律（多次中标黏性、甲方×代理×中标方铁三角、截标窗口与门槛贴边）；L4 跨工商系统向上穿透 1–4 级股权与高管关系。“同集团关联单位同标”须对照《招标投标法实施条例》第34条区分合规联合体与禁投情形，不作违规定性。",
+        "标讯域内取证、股权关联核查与条例第34条",
+        "域内取证聚焦标讯自身规律（多次中标黏性、甲方×代理×中标方铁三角、截标窗口与门槛贴边）；工商股权关联核查向上追溯 1–4 级股权与高管关系。“同集团关联单位同标”须对照《招标投标法实施条例》第34条区分合规联合体与禁投情形，不作违规定性。",
     ),
     (
         "空值符号约定（“-” vs “0”）",

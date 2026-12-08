@@ -547,7 +547,7 @@ def build_dual_bidding_profiles(
                 f"本次展示明细中识别到「{subject_name}」作为采购/招标方的去重独立项目 {t_detail['unique_project_count']} 个（公告 {t_detail['notice_count']} 条）。"
             )
         if t_subj_conc:
-            basis_note = "（按上游全量占比口径）" if t_subj_conc["basis"] == "upstream_share" else "（按返回统计项内合计）"
+            basis_note = "（按公开全量占比口径）" if t_subj_conc["basis"] == "upstream_share" else "（按返回统计项内合计）"
             parts_t.append(
                 f"核心采购需求聚焦于「{'、'.join(t_subj_conc['top_names'])}」，首位标的占比 {t_subj_conc['top_share_display']}，"
                 f"前 3 类集中度 CR3 约 {t_subj_conc['cr_pct']:.1f}%{basis_note}。"
@@ -706,7 +706,7 @@ def build_dual_bidding_profiles(
                 f"本次展示明细中识别到「{subject_name}」作为中标/候选方的去重独立项目 {w_detail['unique_project_count']} 个（公告 {w_detail['notice_count']} 条）。"
             )
         if w_subj_conc:
-            basis_note = "（按上游全量占比口径）" if w_subj_conc["basis"] == "upstream_share" else "（按返回统计项内合计）"
+            basis_note = "（按公开全量占比口径）" if w_subj_conc["basis"] == "upstream_share" else "（按返回统计项内合计）"
             parts_w.append(
                 f"核心优势赛道聚焦「{'、'.join(w_subj_conc['top_names'])}」，首位中标标的占比 {w_subj_conc['top_share_display']}，"
                 f"CR3 约 {w_subj_conc['cr_pct']:.1f}%{basis_note}。"
@@ -1167,7 +1167,7 @@ def _render_portrait_side_card(
     if top_subjects:
         subj_title = "核心采购 / 招标品目排行（Top 5）" if is_tender else "核心中标优势标的排行（Top 5）"
         subj_conc = profile.get("subject_conc") or {}
-        basis_hint = "上游全量占比" if subj_conc.get("basis") == "upstream_share" else "返回项内分布"
+        basis_hint = "公开全量占比" if subj_conc.get("basis") == "upstream_share" else "返回项内分布"
         rows_s = []
         for idx, it in enumerate(top_subjects[:5], start=1):
             rk_cls = "dp-rank dp-rank-1" if idx == 1 else "dp-rank"
@@ -1180,9 +1180,9 @@ def _render_portrait_side_card(
                 '</div>'
             )
         subj_note = (
-            '<div class="dp-micro-note">注：CR3 为前 3 大品目合计占比。大型综合集团采购/中标品目高度分散，CR3 偏低反映业务多元化而非数据缺失；“上游全量占比”按全量历史标的计算，故 Top 5 之和通常小于 100%。</div>'
+            '<div class="dp-micro-note">注：CR3 为前 3 大品目合计占比。大型综合集团采购/中标品目高度分散，CR3 偏低反映业务多元化而非数据缺失；“公开全量占比”按全量历史标的计算，故 Top 5 之和通常小于 100%。</div>'
             if subj_conc.get("basis") == "upstream_share"
-            else '<div class="dp-micro-note">注：此处占比基于上游返回的统计项内部计算，用于观察核心品类排序结构。</div>'
+            else '<div class="dp-micro-note">注：此处占比基于公开登记记录统计项内部计算，用于观察核心品类排序结构。</div>'
         )
         subj_html = (
             '<div class="dp-block">'
@@ -1214,7 +1214,7 @@ def _render_portrait_side_card(
             )
             q_html = (
                 f'<div class="dp-quarters">{q_cells}</div>'
-                '<div class="dp-micro-note">注：上方年度柱图来自上游全量历史趋势（带 * 为截至当前的不完整年度，已剔除同比计算）；下方 Q1–Q4 季度节奏仅统计本次抽样明细日期，不代表全量历史季节分布。</div>'
+                '<div class="dp-micro-note">注：上方年度柱图来自公开全量历史趋势（带 * 为截至当前的不完整年度，已剔除同比计算）；下方 Q1–Q4 季度节奏仅统计本次抽样明细日期，不代表全量历史季节分布。</div>'
             )
         elif trend.get("partial_year"):
             q_html = f'<div class="dp-micro-note">注：标注 * 的 {trend["partial_year"]} 年为截至报告生成日的不完整年度，已自动剔除同比计算，避免误判为业绩滑坡。</div>'

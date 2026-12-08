@@ -1160,8 +1160,8 @@ def main() -> None:
     parser.add_argument("--no-opportunities", action="store_true", help="关闭定期复购与企业直采（交付物彻底隐藏对应模块）")
     parser.add_argument("--no-potential", action="store_true", help="仅关闭定期复购潜在商机池")
     parser.add_argument("--no-purchase", action="store_true", help="仅关闭企业自主直采需求")
-    parser.add_argument("--no-deep-probe", action="store_true", help="关闭 L4 跨 MCP 股权穿透与疑似串标核验")
-    parser.add_argument("--probe-top", type=int, default=10, help="L4 穿透核心主体上限（默认 10）")
+    parser.add_argument("--no-deep-probe", action="store_true", help="关闭工商股权关联与疑似串标核验")
+    parser.add_argument("--probe-top", type=int, default=10, help="股权关联核查核心主体上限（默认 10）")
     parser.add_argument("--bidding-type", help="信息类型 JSON 列表，如 '[\"招标公告\",\"中标公告\"]'")
     parser.add_argument("--bidding-region", help="项目地区 JSON 列表，如 '[[\"福建省\",\"厦门市\"]]'")
     parser.add_argument("--pub-start", help="发布开始日期（YYYY-MM-DD）")
@@ -1176,8 +1176,8 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="离线样例模式（不调用外部 MCP）")
     parser.add_argument("--output", help="输出 data.json 路径（如 output/v2/case/data.json）")
     parser.add_argument("--output-dir", help="输出目录（自动写入 data.json；配合 --build 一键生成全部 V2 交付物）")
-    parser.add_argument("--build", action="store_true", help="采集完成后直接编译全套 V2 交付物（旗舰 HTML + Excel + IM 速报）")
-    parser.add_argument("--pdf", action="store_true", help="配合 --build 额外从旗舰 HTML 导出出版级 A4 PDF")
+    parser.add_argument("--build", action="store_true", help="采集完成后直接编译全套交付物（HTML 看板 + Excel + Word + 速报）")
+    parser.add_argument("--pdf", action="store_true", help="配合 --build 额外从 HTML 看板导出 A4 PDF")
     args = parser.parse_args()
 
     if not args.enterprise and not args.search and not (args.mode == "opportunity" and args.industry):

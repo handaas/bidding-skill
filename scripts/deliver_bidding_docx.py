@@ -1168,7 +1168,7 @@ def build_bidding_docx(
     if extracted["echarts"]:
         toc_titles.append("可视化分布与趋势图谱")
     if opp_on:
-        toc_titles.append("AI 潜在机会与前置卡位")
+        toc_titles.append("周期复购与潜在商机")
     toc_titles.append("深度取证与合规核查")
     toc_titles.append("采购方聚类与标讯明细")
     toc_titles.append("会审核查清单与术语注释")
@@ -1363,7 +1363,7 @@ def build_bidding_docx(
             if tender_prof.get("action_takeaway"):
                 _add_callout(
                     doc,
-                    "甲方采购侧商务切入抓手",
+                    "甲方采购侧商务切入建议",
                     [str(tender_prof["action_takeaway"])],
                     bg_hex=_GREEN_BG,
                     border_hex=_UP,
@@ -1394,7 +1394,7 @@ def build_bidding_docx(
             if win_prof.get("action_takeaway"):
                 _add_callout(
                     doc,
-                    "乙方交付侧竞争对标与生态协同抓手",
+                    "乙方交付侧竞争对标与生态协同建议",
                     [str(win_prof["action_takeaway"])],
                     bg_hex=_LIGHT_BG,
                     border_hex=_ACCENT,
@@ -1403,7 +1403,7 @@ def build_bidding_docx(
     # Section 4: 可视化分布与年度趋势图谱（嵌入全部核心 ECharts 高清图）
     echarts_items = [item for item in extracted["echarts"] if item[0] in png_by_key]
     if echarts_items:
-        _sec("可视化分布与年度趋势图谱", "与旗舰决策看板及 PDF 保持同源数据与视觉配置，直观呈现标的集中度、区域格局、金额结构与年度走势。")
+        _sec("可视化分布与年度趋势图谱", "与决策看板及 PDF 保持同源数据与视觉配置，直观呈现标的集中度、区域格局、金额结构与年度走势。")
         for key, chart_title, _, _ in echarts_items:
             w_cm = 15.2 if ("构成" in chart_title or "饼" in chart_title) else 16.4
             _add_figure_block(
@@ -1415,7 +1415,7 @@ def build_bidding_docx(
 
     # Section 5: AI 潜在机会综合研判（严格受 opp_on 控制，关闭时彻底隐藏）
     if opp_on:
-        _sec("AI 潜在机会综合研判与前置卡位清单", "先排雷拦截失真周期与过期直采，再按 P0/P1/P2 优先级沉淀可执行商务切入线索。")
+        _sec("周期复购与潜在商机综合研判", "先核查拦截失真周期与过期直采，再按 P0/P1/P2 优先级沉淀可执行商务切入线索。")
         warn_lines = [f"• 排雷警示：{w}" for w in (ai_opp.get("data_distortion_warnings") or [])[:4]]
         ai_lines: List[str] = []
         if ai_opp.get("executive_judgment"):
@@ -1424,7 +1424,7 @@ def build_bidding_docx(
         if ai_lines:
             _add_callout(
                 doc,
-                "AI 潜在机会排雷与优先级研判",
+                "周期复购与潜在商机有效性核查与优先级研判",
                 ai_lines,
                 bg_hex=_LIGHT_BG,
                 border_hex=_ACCENT,
@@ -1432,10 +1432,10 @@ def build_bidding_docx(
 
         prio_cards = [c for c in (ai_opp.get("priority_opportunities") or []) if isinstance(c, Mapping)]
         if prio_cards:
-            _add_sub_heading(doc, f"（一）分级高优商机作战卡（共 {len(prio_cards)} 项）")
+            _add_sub_heading(doc, f"（一）分级高优商机跟进卡（共 {len(prio_cards)} 项）")
             _add_styled_table(
                 doc,
-                ["优先级", "机会主题与目标对象", "信号来源 / 可信度", "需求动因与证据链", "AI 切入策略与排雷提示"],
+                ["优先级", "机会主题与目标对象", "信号来源 / 可信度", "需求动因与证据链", "跟进建议与风险提示"],
                 [
                     [
                         c.get("优先级", "-"),
@@ -1660,7 +1660,7 @@ def build_bidding_docx(
     )
 
     # Section 8: 落地核查清单与指标口径专业术语注释
-    _sec("会审行动核查清单与指标口径专业术语注释", "可直接用于销售作战启动会与投委会合规复核签批。")
+    _sec("会审行动核查清单与指标口径专业术语注释", "可直接用于销售启动会与合规复核签批。")
     checklist_rows: List[List[str]] = [
         ["[ ] 商务前置对接", "优先核实拟建审批项目与主力采购标的的预算立项节点，尽早完成供应商入库与技术规格书沟通。"],
         ["[ ] 样本与全量复核", "对照「全量趋势看总体、近期样本看特征」口径，按需扩大分页深度复核大额标段明细与历史中标单价。"],
@@ -1668,7 +1668,7 @@ def build_bidding_docx(
     if opp_on:
         checklist_rows.append([
             "[ ] 商机排雷确认",
-            f"在配套 Excel 作战台账中逐条核验有效复购窗口（{len(valid_potentials)} 条）与在期直采线索（{len(active_purchases)} 条），严防跟进已拦截的失真或过期线索。",
+            f"在配套 Excel 跟进台账中逐条核验有效复购窗口（{len(valid_potentials)} 条）与在期直采线索（{len(active_purchases)} 条），严防跟进已拦截的失真或过期线索。",
         ])
     if deep_on:
         checklist_rows.append([

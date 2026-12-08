@@ -690,7 +690,7 @@ def build_formal_caliber_spec(
     if has_truncation:
         attention_list.insert(
             1,
-            "采样边界提示：趋势总量与分布结构取自上游全量历史统计，明细台账展示当前分页采集的近期样本；如需调取更长周期全量明细，可按需扩大历史明细采样范围。",
+            "采样边界提示：趋势总量与分布结构取自公开登记全量历史统计，明细台账展示当前分页采集的近期样本；如需调取更长周期全量明细，可按需扩大历史明细采样范围。",
         )
 
     return {
@@ -876,7 +876,7 @@ def build_ai_opportunity_analysis(
             "可信度": "高可信（基于全量中标统计）",
             "需求动因与证据链": f"中标画像显示企业在「{top_regs}」的「{top_wins}」具备显著交付优势，大额中标后通常会衍生子系统采购、本地化施工/维保及二期扩容需求。",
             "AI 切入策略与建议": "若属上游器件/分包伙伴，可在其中标公示后 15–30 天内切入项目履约配套采购；若属同业竞对，建议避开其核心大本营正面硬拼，转向其覆盖薄弱区域或新兴细分场景突破。",
-            "风险与排雷提示": "若涉及 L4 提示的集团内关联单位中标项目，外部供应商直接替代空间有限，需优先评估市场化外部甲方。",
+            "风险与排雷提示": "若涉及工商股权核查提示的集团内关联单位中标项目，外部供应商直接替代空间有限，需优先评估市场化外部甲方。",
         })
 
     # 3. Synthesize Executive Judgment
@@ -897,7 +897,7 @@ def build_ai_opportunity_analysis(
     j_parts.append(f"综合双侧画像（{dual_profiles.get('dual_role_type', '-')}），建议按下方分级机会清单优先推进 P0/P1 切入动作，并结合人工核实预算落地进度。")
 
     result: Dict[str, Any] = {
-        "analysis_mode": "多因子智能研判（含异常数据排雷）",
+        "analysis_mode": "多维规则评估（含异常数据核查）",
         "executive_judgment": "".join(j_parts),
         "data_distortion_warnings": distortion_warnings,
         "priority_opportunities": priority_cards,
@@ -915,7 +915,7 @@ def build_ai_opportunity_analysis(
 
     # Allow host AI agent deep reasoning override (via build_deliverables.py --insights)
     if isinstance(external_ai_override, Mapping) and external_ai_override:
-        result["analysis_mode"] = "AI 深度语义研判（已审校注入）"
+        result["analysis_mode"] = "补充研判结论（已复核注入）"
         if external_ai_override.get("executive_judgment"):
             result["executive_judgment"] = str(external_ai_override["executive_judgment"]).strip()
         if isinstance(external_ai_override.get("data_distortion_warnings"), list) and external_ai_override["data_distortion_warnings"]:

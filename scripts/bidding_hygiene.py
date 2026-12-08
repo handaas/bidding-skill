@@ -594,7 +594,7 @@ def audit_potential_row(item: Mapping[str, Any], *, as_of: Optional[dt.date] = N
     iv_months = float(months) if isinstance(months, (int, float)) and not isinstance(months, bool) else None
 
     if iv_days is not None and iv_days <= 0:
-        flags.append("上游招标间隔为0天（同日多标段或重复转载公告误触发周期模型）")
+        flags.append("公开记录招标间隔为0天（同日多标段或重复转载公告误触发周期模型）")
         severity = "distorted"
     elif (iv_days is not None and iv_days < 15) or (iv_months is not None and 0 <= iv_months < 0.5):
         flags.append("测算间隔不足15天，高度疑似同一项目拆分标段、更正重发或跨平台重复采集")

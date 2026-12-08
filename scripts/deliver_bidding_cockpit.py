@@ -233,8 +233,8 @@ def _build_executive_summary_cards(
     if opp_on and ai_opp.get("executive_judgment"):
         cards.append({
             "tone": "accent",
-            "tag": "AI 机会排雷结论",
-            "title": str(ai_opp.get("analysis_mode") or "多因子智能研判"),
+            "tag": "商机有效性核查结论",
+            "title": str(ai_opp.get("analysis_mode") or "多维规则评估"),
             "body": str(ai_opp["executive_judgment"]),
         })
     else:
@@ -298,7 +298,7 @@ def _build_executive_summary_cards(
         top_p = p_cards[0]
         cards.append({
             "tone": "ok",
-            "tag": f"首要行动抓手（{top_p.get('优先级', 'P0')}）",
+            "tag": f"优先跟进事项（{top_p.get('优先级', 'P0')}）",
             "title": str(top_p.get("机会主题") or "高优切入策略"),
             "body": str(top_p.get("AI 切入策略与建议") or "-"),
         })
@@ -370,7 +370,7 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
             '<section class="exec-strip" id="sec-exec">'
             '<div class="exec-strip-head">'
             '<span class="exec-strip-pill">核心决策研判摘要</span>'
-            f'<span class="exec-strip-meta">数据生成日期：{_esc(generated_at)} ｜ {"AI 深度研判增强" if ai_applied else "多因子领域模型直出"}</span>'
+            f'<span class="exec-strip-meta">数据生成日期：{_esc(generated_at)} ｜ {"补充研判结论" if ai_applied else "多维规则评估汇总"}</span>'
             '</div>'
             f'<div class="exec-grid">{ec_items}</div>'
             '</section>'
@@ -435,7 +435,7 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
     charts_html = (
         '<section class="sec-card" id="sec-charts">'
         f'{render_section_header_html(_next_num(), "核心标的、区域、金额与年度趋势分布", "可视化呈现核心品目、地域覆盖、金额结构与历史年度走势；图表支持离线矢量首屏与悬浮交互。", "统计分布可视化")}'
-        '<div class="bv-note"><strong>口径注释：</strong>标的分布、区域分布、金额区间与年度趋势优先取自上游全量历史统计聚合；市场检索模式或统计项为空时则基于本次展示明细聚合，阅读时建议按“全量历史”与“近期样本”分层对照。</div>'
+        '<div class="bv-note"><strong>口径注释：</strong>标的分布、区域分布、金额区间与年度趋势优先取自公开登记全量历史统计聚合；市场检索模式或统计项为空时则基于本次展示明细聚合，阅读时建议按“全量历史”与“近期样本”分层对照。</div>'
         f'<div class="charts-grid">{"".join(chart_blocks)}</div>'
         '</section>'
     )
@@ -445,15 +445,15 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
     if opp_on:
         opp_inner = render_ai_opportunity_html(model, variant="radar")
         if pot_on and pur_on:
-            opp_title = f"AI 潜在机会分析与商机池（有效复购 {len(valid_potentials)} 条 / 在期直采 {len(active_purchases)} 条；排雷拦截 {len(distorted_potentials) + len(expired_purchases)} 条）"
+            opp_title = f"周期复购与潜在商机池（有效复购 {len(valid_potentials)} 条 / 在期直采 {len(active_purchases)} 条；拦截异常 {len(distorted_potentials) + len(expired_purchases)} 条）"
         elif pot_on:
-            opp_title = f"AI 潜在机会分析与定期复购潜在商机池（有效 {len(valid_potentials)} 条；拦截失真 {len(distorted_potentials)} 条）"
+            opp_title = f"周期复购与潜在商机池（有效 {len(valid_potentials)} 条；拦截失真 {len(distorted_potentials)} 条）"
         else:
-            opp_title = f"AI 潜在机会分析与企业直采需求（在期 {len(active_purchases)} 条；过期 {len(expired_purchases)} 条）"
+            opp_title = f"周期复购与潜在商机 · 企业直采需求（在期 {len(active_purchases)} 条；过期 {len(expired_purchases)} 条）"
         if opp_inner:
             opp_section_html = (
                 '<section class="sec-card" id="sec-opps">'
-                f'{render_section_header_html(_next_num(), opp_title, "先剔除同日重复、异常超短周期与过期直采干扰，再融合双侧画像与拟建审批输出 P0/P1/P2 分级切入建议。", "AI 排雷研判", badge_accent=True)}'
+                f'{render_section_header_html(_next_num(), opp_title, "先剔除同日重复、异常超短周期与过期直采干扰，再融合双侧画像与拟建审批输出 P0/P1/P2 分级跟进建议。", "商机有效性核查", badge_accent=True)}'
                 f'{opp_inner}'
                 '</section>'
             )
@@ -465,13 +465,13 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
     f_title = (
         "深度取证：长期多次中标、招中标股权穿透（1–4级）与疑似串标核验"
         if deep_on
-        else "深度取证：长期多次中标黏性与时序结构异常分析（L3）"
+        else "深度取证：长期多次中标黏性与时序结构异常分析"
     )
     f_sec_num = _next_num()
     forensic_inner = render_forensic_cards_html(forensics, deep_on=deep_on, network_svg=forensic_svg)
     forensic_section_html = (
         '<section class="sec-card" id="sec-forensics">'
-        f'{render_section_header_html(f_sec_num, f_title, "结合招投标明细统计（L3）与跨工商股权/高管/司法风控穿透（L4），客观呈现高频绑定与合规核查证据链。", "客观证据链 · 合规初筛")}'
+        f'{render_section_header_html(f_sec_num, f_title, "结合招投标明细统计与跨工商股权/高管/司法风控核查，客观呈现高频绑定与合规核查证据链。", "客观证据链 · 合规初筛")}'
         f'{forensic_inner}'
         '</section>'
     )
@@ -504,7 +504,7 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
         nav_links.append(("#sec-portraits", "招标/中标双画像"))
     nav_links.append(("#sec-charts", "分布与趋势"))
     if opp_section_html:
-        nav_links.append(("#sec-opps", "AI 潜在机会"))
+        nav_links.append(("#sec-opps", "周期复购与潜在商机"))
     nav_links.extend([
         ("#sec-forensics", "深度取证"),
         ("#sec-buyers", "活跃采购方"),
@@ -569,7 +569,7 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
     status_label = "样例演练" if ds.get("dry_run") else "真实数据"
     role_badge = str(dual_profiles.get("dual_role_type") or "")
     role_pill = f'<span class="hero-pill">{_esc(role_badge)}</span>' if role_badge else ""
-    ai_pill = '<span class="hero-pill hero-pill-ai">AI 深度研判增强</span>' if ai_applied else ""
+    ai_pill = '<span class="hero-pill hero-pill-ai">补充研判结论</span>' if ai_applied else ""
     dual_portrait_css = render_dual_portrait_css(variant="radar")
     visuals_css = render_bidding_visuals_css(variant="radar")
 
@@ -736,7 +736,7 @@ tr:hover td{{background:rgba(2,132,199,.06);}}
     </table>
   </section>
   {glossary_section_html}
-  <footer class="print-footer">{_esc(subject_name)} · 标讯机会决策看板（V2 出版级打印视图） · 生成日期 {_esc(generated_at)}</footer>
+  <footer class="print-footer">{_esc(subject_name)} · 标讯机会决策看板 · 生成时间 {_esc(generated_at)}</footer>
 </main>
 <script>
 const ALL_NOTICES = {notices_json};

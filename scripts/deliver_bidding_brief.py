@@ -83,7 +83,7 @@ def render_brief_markdown(payload: Mapping[str, Any]) -> str:
 
     # AI 潜在机会综合研判（仅当开启商机模块）
     if opp_on and (ai_opp or potentials or purchases):
-        lines.append(_sec("AI 潜在机会综合研判（已排雷）"))
+        lines.append(_sec("周期复购与潜在商机综合研判（已核查）"))
         lines.append("")
         if ai_opp.get("executive_judgment"):
             lines.append(f"> {highlight_conclusion_markdown(ai_opp['executive_judgment'])}")
@@ -150,7 +150,7 @@ def render_brief_markdown(payload: Mapping[str, Any]) -> str:
     f_sec_title = (
         "深度取证：长期多次中标、股权关联与疑似串标线索"
         if deep_on
-        else "深度取证：长期多次中标与时序结构异常（L3）"
+        else "深度取证：长期多次中标与时序结构异常"
     )
     lines.append(_sec(f_sec_title))
     lines.append("")
@@ -180,5 +180,5 @@ def render_brief_markdown(payload: Mapping[str, Any]) -> str:
         lines.append(f"- **{term}**：{defn}")
     lines.append("")
     lines.append("---")
-    lines.append("注：完整交互式筛选看板、全量术语注释与 CRM 跟踪表格请查看同目录 `.html` 雷达看板与 `.xlsx` 作战台账。")
+    lines.append("注：完整交互式筛选看板、全量术语注释与跟进表格请查看同目录 `.html` 看板与 `.xlsx` 跟进台账。")
     return "\n".join(lines).rstrip() + "\n"
