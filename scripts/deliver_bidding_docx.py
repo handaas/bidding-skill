@@ -25,6 +25,7 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Pt, RGBColor
 
+from bidding_scenarios import get_scenario_meta, resolve_scenario_mode
 from bidding_visuals import BIDDING_GLOSSARY, sanitize_scope_copy
 from deliver_bidding_cockpit import _build_executive_summary_cards, render_cockpit_html
 from opportunity_model import build_bidding_opportunity_model
@@ -64,9 +65,9 @@ _TONE_STYLE: Dict[str, Tuple[str, str]] = {
 _HL_TOKEN_RE = re.compile(
     r"(?P<tag>【[^】]{1,42}】)"
     r"|(?P<warn>《[^》]{2,36}》(?:第[0-9一二三四五六七八九十]+条)?|间隔不均衡|公开性边界|统计口径分层|需人工复核|审慎核查|合规核查(?:\([^)]+\))?)"
-    r"|(?P<risk>拦截\s*\d+\s*条|失真周期预测|已过期\s*\d+\s*天|过期失效|疑似串标|异常重复|伪高频|下降\s*\d+(?:\.\d+)?%|同比\s*-\d+(?:\.\d+)?%|风险预警|红线预警|阶段回落|暂未披露)"
-    r"|(?P<up>招中标双向均衡活跃型主体|高频规模化采购甲方|经排雷可信|优先推进|高可信|显著交付优势|正向增长|持续增长|在期有效|前置窗口|P0\s*立即跟进|P0\s*前置卡位)"
-    r"|(?P<act>供应商入库|技术标前置对接|技术规格书|二次配套分包|联合体协同|前置卡位|定向跟进|原件核验|围串标排查|联合体投标)"
+    r"|(?P<risk>拦截\s*\d+\s*条|依据不足的周期估计|已过期\s*\d+\s*天|过期失效|疑似串标|异常重复|伪高频|下降\s*\d+(?:\.\d+)?%|同比\s*-\d+(?:\.\d+)?%|风险预警|红线预警|阶段回落|暂未披露)"
+    r"|(?P<up>招中标双向均衡活跃型主体|高频规模化采购甲方|经核查可用|优先推进|高可信|显著交付优势|正向增长|持续增长|在期有效|前置窗口|P0\s*立即跟进|P0\s*跟踪立项进度)"
+    r"|(?P<act>供应商入库|技术标前置对接|技术规格书|二次配套分包|联合体协同|跟踪立项进度|定向跟进|原件核验|围串标排查|联合体投标)"
     r"|(?P<kw>「[^」]{1,42}」)"
     r"|(?P<num>(?:CR[1-5]\s*约?\s*|约\s*)?\d[\d,]*(?:\.\d+)?(?:\s*(?:亿元|万元|万|%|项|条|家|次|个年度|天|个月|年))|P[012](?:/P[12])?|\b20\d{2}-\d{2}-\d{2}\b)"
 )
@@ -91,6 +92,7 @@ def _clean_text(val: Any, default: str = "-") -> str:
     else:
         txt = str(val)
     txt = sanitize_scope_copy(txt)
+    txt = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
     return txt or default
 
@@ -525,6 +527,10 @@ def _build_cover_bg_svg() -> str:
     )
 
 
+from chart_evidence import bind_chart_sources, launch_chart_browser
+
+
+@bind_chart_sources
 def _rasterize_svgs_to_png_bytes(items: Sequence[Tuple[str, str, int]]) -> Dict[str, bytes]:
     """Batch-render (key, svg_str, css_width_px) into 2x retina PNG bytes in ONE Playwright page."""
     if not items:
@@ -544,7 +550,7 @@ def _rasterize_svgs_to_png_bytes(items: Sequence[Tuple[str, str, int]]) -> Dict[
     doc_html = (
         "<!doctype html><html><head><meta charset='utf-8'><style>"
         "body{margin:0;padding:12px;background:#ffffff;"
-        "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;}"
+        "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC','Noto Sans SC','Source Han Sans SC','WenQuanYi Micro Hei',sans-serif;}"
         ".svg-wrap{margin-bottom:16px;}"
         ".svg-wrap svg{display:block;width:100%;height:auto;}"
         "</style></head><body>" + "".join(blocks) + "</body></html>"
@@ -556,10 +562,7 @@ def _rasterize_svgs_to_png_bytes(items: Sequence[Tuple[str, str, int]]) -> Dict[
 
     png_map: Dict[str, bytes] = {}
     with sync_playwright() as p:
-        try:
-            browser = p.chromium.launch(channel="chrome", headless=True)
-        except Exception:
-            browser = p.chromium.launch(headless=True)
+        browser = launch_chart_browser(p)
         try:
             ctx = browser.new_context(viewport={"width": 1080, "height": 1400}, device_scale_factor=2)
             page = ctx.new_page()
@@ -751,6 +754,9 @@ def _add_cover_page(
     opp_on: bool,
     deep_on: bool,
     cover_bg_png: Optional[bytes] = None,
+    cover_tag: str = "",
+    sub_title: str = "",
+    pillars: Optional[Sequence[str]] = None,
 ) -> None:
     """Render a full-bleed book-style cover using behind-text page artwork + compact foreground flow.
 
@@ -768,7 +774,8 @@ def _add_cover_page(
     p_cat = doc.add_paragraph()
     p_cat.paragraph_format.space_before = Pt(0)
     p_cat.paragraph_format.space_after = Pt(0)
-    _style_run(p_cat.add_run("招投标商机挖掘与合规取证 · 专项决策报告"), size=11.5, bold=True, color=_COVER_GOLD_LIGHT)
+    tag_text = _clean_text(cover_tag, "招投标商机挖掘与合规取证 · 专项决策报告")
+    _style_run(p_cat.add_run(tag_text), size=11.5, bold=True, color=_COVER_GOLD_LIGHT)
 
     # 2. Center-left book title stage (generous top breathing space, aligned flush on 2.4 cm axis)
     p_rule = doc.add_paragraph()
@@ -783,20 +790,26 @@ def _add_cover_page(
     title_sz = 27.5 if len(subject_name) <= 15 else (23.5 if len(subject_name) <= 22 else 19.5)
     _style_run(p_main.add_run(subject_name), size=title_sz, bold=True, color="FFFFFF")
 
-    sub_title = "招投标市场机会研判与交易取证专报" if search_mode else "招投标商机研判与合规取证专报"
+    sub_title_txt = _clean_text(
+        sub_title,
+        "招投标市场机会研判与交易取证专报" if search_mode else "招投标商机研判与合规取证专报",
+    )
     p_sub = doc.add_paragraph()
     p_sub.paragraph_format.space_before = Pt(0)
     p_sub.paragraph_format.space_after = Pt(16)
-    _style_run(p_sub.add_run(sub_title), size=16.5, bold=True, color="D6E7FA")
+    _style_run(p_sub.add_run(sub_title_txt), size=16.5, bold=True, color="D6E7FA")
 
-    pillars = ["招中标双视角画像"] if not search_mode else ["市场标讯格局拆解"]
-    if opp_on:
-        pillars.append("潜在商机智能排雷")
-    pillars.append("深度股权与合规取证" if deep_on else "标讯规律与风险初筛")
+    if pillars is not None:
+        pillars_list = [str(x).strip() for x in pillars if str(x).strip()]
+    else:
+        pillars_list = ["招中标双视角画像"] if not search_mode else ["市场标讯格局拆解"]
+        if opp_on:
+            pillars_list.append("采购记录核查")
+        pillars_list.append("深度股权与合规取证" if deep_on else "标讯规律与风险初筛")
     p_pil = doc.add_paragraph()
     p_pil.paragraph_format.space_before = Pt(0)
     p_pil.paragraph_format.space_after = Pt(8)
-    _style_run(p_pil.add_run("   ｜   ".join(pillars)), size=10.5, bold=True, color=_COVER_GOLD_LIGHT)
+    _style_run(p_pil.add_run("   ｜   ".join(pillars_list)), size=10.5, bold=True, color=_COVER_GOLD_LIGHT)
 
     p_role = doc.add_paragraph()
     p_role.paragraph_format.space_before = Pt(0)
@@ -863,10 +876,32 @@ def _add_cover_page(
     p_foot.paragraph_format.space_before = Pt(12)
     p_foot.paragraph_format.space_after = Pt(0)
     _style_run(
-        p_foot.add_run("本报告基于公开招投标与企业公示信息整理研判，仅供商务机会评估、投标决策与合规初筛参考。"),
+        p_foot.add_run("本报告基于公开招投标与企业公示信息整理，仅供商务机会评估、投标决策与合规初筛参考。"),
         size=8.1,
         color="6D8FB8",
     )
+
+
+def _add_data_insights_block(doc: docx.Document, payload: Optional[Mapping[str, Any]]) -> bool:
+    """Render unified executive-grade 2-tier 「数据洞察」 cards directly on Page 2."""
+    if not isinstance(payload, Mapping):
+        return False
+    try:
+        from data_insights_engine import build_data_insights, tokenize_insight_sentence
+        from report_layout_flow import render_docx_data_insights_section
+    except Exception:
+        return False
+    items = build_data_insights(payload)
+    if not items:
+        return False
+    created = render_docx_data_insights_section(
+        doc,
+        items,
+        tokenizer=tokenize_insight_sentence,
+        compact=True,
+        heading_space_before_pt=5.0,
+    )
+    return bool(created)
 
 
 def _add_executive_summary_page(
@@ -885,19 +920,21 @@ def _add_executive_summary_page(
     exec_cards: Sequence[Mapping[str, str]],
     data_scope_short: str,
     toc_titles: Sequence[str],
+    payload: Optional[Mapping[str, Any]] = None,
 ) -> None:
-    """Render Page 2 Executive Summary: KPI strip + 2x2 decision cards + structured directory."""
+    """Render Page 2 Executive Summary: KPI strip + One-Sentence Data Insights + structured directory."""
+    _ = (exec_cards, data_scope_short)
     _add_section_heading(
         doc,
-        "执行摘要与报告导览",
-        "提炼核心量化基线、四维核心研判结论与全报告章节导览，便于投委会与业务团队快速把握全貌。",
+        "报告总览与导览",
+        "提炼主要统计指标、一句式数据洞察与全报告章节导览，便于投委会与业务团队快速把握全貌。",
     )
 
     # 1. 4-Column KPI Strip (4 x 4.35 cm = 17.4 cm)
     if opp_on:
         kpi3_lbl = "有效复购 / 在期直采"
         kpi3_val = f"{valid_pot_n} / {active_pur_n} 条"
-        kpi3_hint = f"拦截失真 {distorted_pot_n} · 过期 {expired_pur_n} 条"
+        kpi3_hint = f"排除异常 {distorted_pot_n} · 过期 {expired_pur_n} 条"
     elif deep_on:
         kpi3_lbl = "长期中标 / 穿透主体"
         kpi3_val = f"{fk.get('repeat_winner_pairs', 0)} 组 / {fk.get('probed_entities', 0)} 家"
@@ -941,55 +978,8 @@ def _add_executive_summary_page(
     sp2.paragraph_format.space_before = Pt(0)
     sp2.paragraph_format.space_after = Pt(6)
 
-    # 2. 2x2 Executive Decision Summary Cards
-    p_hdr = doc.add_paragraph()
-    p_hdr.paragraph_format.space_before = Pt(2)
-    p_hdr.paragraph_format.space_after = Pt(5)
-    p_hdr.paragraph_format.keep_with_next = True
-    _style_run(p_hdr.add_run("核心决策研判摘要"), size=10.8, bold=True, color=_NAVY)
-
-    cards_list = list(exec_cards or [])[:4]
-    if cards_list:
-        n_rows = (len(cards_list) + 1) // 2
-        ctbl = doc.add_table(rows=n_rows, cols=2)
-        ctbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-        ctbl.autofit = False
-        _set_box_borders(ctbl, border_color="CBD5E1", sz=6)
-        for idx, card in enumerate(cards_list):
-            r_i, c_i = divmod(idx, 2)
-            row = ctbl.rows[r_i]
-            row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
-            cell = row.cells[c_i]
-            cell.width = Cm(8.7)
-            tone = str(card.get("tone") or "navy")
-            accent_hex, _ = _TONE_STYLE.get(tone, (_NAVY, _LIGHT_BG))
-            _set_cell_borders(
-                cell,
-                top=(accent_hex, 12),
-                left=("CBD5E1", 4),
-                right=("CBD5E1", 4),
-                bottom=("CBD5E1", 4),
-            )
-            _set_shading(cell, "FFFFFF")
-            _set_margins(cell, top=85, bottom=85, left=105, right=100)
-            ptag = cell.paragraphs[0]
-            ptag.paragraph_format.space_before = Pt(0)
-            ptag.paragraph_format.space_after = Pt(3)
-            _style_run(ptag.add_run(f"【{_clean_text(card.get('tag'), '核心研判')}】 "), size=8.4, bold=True, color=accent_hex)
-            _style_run(ptag.add_run(_clean_text(card.get("title"), "-")), size=9.0, bold=True, color=_INK)
-
-            body_txt = _clean_text(card.get("body"), "-")
-            if len(body_txt) > 220:
-                body_txt = body_txt[:219].rstrip("，、；") + "…"
-            pbody = cell.add_paragraph()
-            pbody.paragraph_format.space_before = Pt(0)
-            pbody.paragraph_format.space_after = Pt(0)
-            _add_highlighted_runs(pbody, body_txt, base_size=8.4, base_color=_SLATE)
-        if len(cards_list) % 2 == 1:
-            empty_c = ctbl.rows[n_rows - 1].cells[1]
-            empty_c.width = Cm(8.7)
-            _set_shading(empty_c, _PANEL_BG)
-            empty_c.paragraphs[0].paragraph_format.space_after = Pt(0)
+    # 2. Colored One-Sentence 「数据洞察」 (strictly replacing redundant prose executive summary cards)
+    _add_data_insights_block(doc, payload)
 
     sp3 = doc.add_paragraph()
     sp3.paragraph_format.space_before = Pt(0)
@@ -1002,7 +992,15 @@ def _add_executive_summary_page(
     p_toc.paragraph_format.keep_with_next = True
     _style_run(p_toc.add_run("报告章节目录"), size=10.8, bold=True, color=_NAVY)
 
-    labeled_toc = [f"{_CN_NUMS[i]}、{t}" for i, t in enumerate(toc_titles[:8])]
+    labeled_toc: List[str] = []
+    chap_i = 0
+    for t in toc_titles[:12]:
+        if str(t).startswith("附录"):
+            labeled_toc.append(str(t))
+        else:
+            lbl_num = _CN_NUMS[chap_i] if chap_i < len(_CN_NUMS) else str(chap_i + 1)
+            labeled_toc.append(f"{lbl_num}、{t}")
+            chap_i += 1
     half = (len(labeled_toc) + 1) // 2
     toc_tbl = doc.add_table(rows=half, cols=2)
     toc_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -1161,8 +1159,11 @@ def build_bidding_docx(
         deep_on=deep_on,
     )
 
-    # Pre-compute dynamic TOC titles for Cover Page
-    toc_titles: List[str] = ["口径与边界及核心概览", "数据问题发现及处理"]
+    scen_mode = resolve_scenario_mode(payload)
+    meta = get_scenario_meta(scen_mode)
+
+    # Pre-compute dynamic TOC titles for Page 2 Directory (strictly aligned with final V3 Word chapters)
+    toc_titles: List[str] = ["核心量化概览"]
     if has_portraits:
         toc_titles.append("招标与中标双视角画像")
     if extracted["echarts"]:
@@ -1171,7 +1172,9 @@ def build_bidding_docx(
         toc_titles.append("周期复购与潜在商机")
     toc_titles.append("深度取证与合规核查")
     toc_titles.append("采购方聚类与标讯明细")
-    toc_titles.append("会审核查清单与术语注释")
+    toc_titles.append("会审行动核查清单")
+    toc_titles.append("附录一：口径与边界")
+    toc_titles.append("附录二：指标口径与专业术语注释")
 
     doc = docx.Document()
     # Section 1: Dedicated Book Cover page (safe standard margins + full-bleed behind-text A4 artwork -> ZERO page spill!)
@@ -1191,6 +1194,11 @@ def build_bidding_docx(
     )
     data_scope_text = _clean_text(caliber_formal.get("data_scope") or model.get("methodology_note"), "-")
 
+    cover_pillars = (
+        ["招中标双视角画像", "深度股权与合规取证", "疑似围串标专项核查"]
+        if scen_mode == "compliance"
+        else None
+    )
     # Dedicated Page-1 Full-Bleed Book Cover (0-flow-height page background + ~21.5cm compact foreground flow)
     _add_cover_page(
         doc,
@@ -1202,6 +1210,9 @@ def build_bidding_docx(
         opp_on=opp_on,
         deep_on=deep_on,
         cover_bg_png=png_by_key.get("_cover_bg"),
+        cover_tag=meta["cover_tag"],
+        sub_title=meta["docx_prefix"],
+        pillars=cover_pillars,
     )
 
     # Section 2: Body pages (Pages 2+) with standard 1.8 cm institutional margins & running header/footer
@@ -1226,7 +1237,7 @@ def build_bidding_docx(
 
     hdr_p = sec_body.header.paragraphs[0]
     hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    _style_run(hdr_p.add_run(f"招投标商机研判与合规取证专报 · {subject_name}"), size=8.0, color=_MUTED)
+    _style_run(hdr_p.add_run(f"{meta['docx_prefix']} · {subject_name}"), size=8.0, color=_MUTED)
 
     ftr_p = sec_body.footer.paragraphs[0]
     ftr_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -1251,6 +1262,7 @@ def build_bidding_docx(
         exec_cards=exec_cards,
         data_scope_short=data_scope_text,
         toc_titles=toc_titles,
+        payload=payload,
     )
 
     sec_idx = 0
@@ -1267,14 +1279,15 @@ def build_bidding_docx(
         fig_idx += 1
         return f"图 {fig_idx}：{label}"
 
-    # Section 1: 口径与边界及核心量化概览
-    _sec("口径与边界及核心量化概览", "先界定数据覆盖范围、公开参考依据与关键量化基线，确保后续结论可追溯、可核验。")
+    # Section 1: 核心量化概览（机构级阅读动线：先呈统计基准与核心结论，口径与边界归入文末附录）
+    _sec("核心量化概览", "先呈核心量化指标基线与关键业务分布，口径范围与专业术语详见文末附录。")
     cal_rows = [
         ["数据范围", caliber_formal.get("data_scope") or model.get("methodology_note") or "-"],
         ["参考依据", caliber_formal.get("reference_basis") or "公开招投标与企业采购公示平台数据。"],
-        ["需要注意的点", caliber_formal.get("attention_text") or (payload.get("caliber") or {}).get("limit") or "-"],
     ]
-    _add_styled_table(doc, ["口径与边界维度", "说明"], cal_rows, [3.4, 14.0], highlight_cols={1})
+    _attn_val = str(caliber_formal.get("attention_text") or (payload.get("caliber") or {}).get("limit") or "").strip()
+    if _attn_val and _attn_val not in ("-", "无", "暂无"):
+        cal_rows.append(["需要注意的点", _attn_val])
 
     kpi_pairs: List[Tuple[str, str]] = [
         ("命中招投标公告明细", f"{kpis.get('notice_count', 0)} 条"),
@@ -1283,7 +1296,7 @@ def build_bidding_docx(
         ("活跃采购方 / 覆盖区域", f"{kpis.get('buyer_count', 0)} 家采购方 ｜ {kpis.get('region_count', 0)} 个区域类目"),
     ]
     if pot_on:
-        kpi_pairs.append(("定期复购潜在商机", f"有效 {len(valid_potentials)} 条（拦截失真 {len(distorted_potentials)} 条）"))
+        kpi_pairs.append(("定期复购潜在商机", f"有效 {len(valid_potentials)} 条（排除异常 {len(distorted_potentials)} 条）"))
     if pur_on:
         kpi_pairs.append(("企业自主直采线索", f"在期 {len(active_purchases)} 条（隔离过期 {len(expired_purchases)} 条）"))
     if deep_on:
@@ -1307,26 +1320,8 @@ def build_bidding_docx(
         highlight_cols={1, 3},
     )
 
-    # Section 2: 数据问题发现以及处理方式
-    findings_actions = [r for r in (hygiene.get("findings_and_actions") or []) if isinstance(r, Mapping)]
-    _sec("数据问题发现以及处理方式", "透明披露原始公开数据中的跨平台转载、同项目多阶段重复、伪周期与过期直采清洗规则。")
-    if hygiene.get("summary_text"):
-        p_hyg = doc.add_paragraph()
-        p_hyg.paragraph_format.space_before = Pt(0)
-        p_hyg.paragraph_format.space_after = Pt(4)
-        _style_run(p_hyg.add_run("核查总览："), size=9.0, bold=True, color=_NAVY)
-        _add_highlighted_runs(p_hyg, hygiene["summary_text"], base_size=9.0, base_color=_SLATE)
-    _add_styled_table(
-        doc,
-        ["问题类型", "发现情况", "处理方式"],
-        [
-            [fa.get("问题类型", "-"), fa.get("发现情况", "-"), fa.get("处理方式", "-")]
-            for fa in findings_actions
-        ],
-        [3.6, 7.0, 6.8],
-        highlight_cols={1, 2},
-        empty_note="本次采集记录未检出跨平台重复、伪周期或量纲异常问题，已全部保留用于后续分析。",
-    )
+    # (数据问题发现以及处理方式 omitted from Word report per institutional appendix spec; retained in Excel & data.json)
+    _ = hygiene
 
     # Section 3: 招标画像与中标画像双视角拆解（含双侧年度趋势图）
     if has_portraits:
@@ -1403,7 +1398,7 @@ def build_bidding_docx(
     # Section 4: 可视化分布与年度趋势图谱（嵌入全部核心 ECharts 高清图）
     echarts_items = [item for item in extracted["echarts"] if item[0] in png_by_key]
     if echarts_items:
-        _sec("可视化分布与年度趋势图谱", "与决策看板及 PDF 保持同源数据与视觉配置，直观呈现标的集中度、区域格局、金额结构与年度走势。")
+        _sec("可视化分布与年度趋势图谱", "基于同源统计与统一视觉口径，直观呈现标的集中度、区域格局、金额结构与年度走势。")
         for key, chart_title, _, _ in echarts_items:
             w_cm = 15.2 if ("构成" in chart_title or "饼" in chart_title) else 16.4
             _add_figure_block(
@@ -1415,8 +1410,8 @@ def build_bidding_docx(
 
     # Section 5: AI 潜在机会综合研判（严格受 opp_on 控制，关闭时彻底隐藏）
     if opp_on:
-        _sec("周期复购与潜在商机综合研判", "先核查拦截失真周期与过期直采，再按 P0/P1/P2 优先级沉淀可执行商务切入线索。")
-        warn_lines = [f"• 排雷警示：{w}" for w in (ai_opp.get("data_distortion_warnings") or [])[:4]]
+        _sec("复购周期与采购线索", "剔除周期估算依据不足和已经截止的项目，再按采购进度安排联系。")
+        warn_lines = [f"• 异常记录说明：{w}" for w in (ai_opp.get("data_distortion_warnings") or [])[:4]]
         ai_lines: List[str] = []
         if ai_opp.get("executive_judgment"):
             ai_lines.append(str(ai_opp["executive_judgment"]))
@@ -1424,7 +1419,7 @@ def build_bidding_docx(
         if ai_lines:
             _add_callout(
                 doc,
-                "周期复购与潜在商机有效性核查与优先级研判",
+                "复购记录核查及跟进顺序",
                 ai_lines,
                 bg_hex=_LIGHT_BG,
                 border_hex=_ACCENT,
@@ -1463,7 +1458,7 @@ def build_bidding_docx(
                         (
                             f"设备线索：{_clean_text(p.get('devices'), '-')}"
                             if _clean_text(p.get("devices"), "-") != "-"
-                            else _clean_text(p.get("content"), "-")[:120]
+                            else __import__("docx_report_kit")._fit_complete_clauses(_clean_text(p.get("content"), "-"), max_chars=130, end_period=False)
                         ),
                     ]
                     for p in planned[:10]
@@ -1475,7 +1470,7 @@ def build_bidding_docx(
         if pot_on:
             _add_sub_heading(
                 doc,
-                f"（三）经排雷有效定期复购甲方池（有效 {len(valid_potentials)} 条 ｜ 已拦截失真 {len(distorted_potentials)} 条）",
+                f"（三）可估算复购周期的采购方（有效 {len(valid_potentials)} 条 ｜ 已排除异常 {len(distorted_potentials)} 条）",
             )
             _add_styled_table(
                 doc,
@@ -1494,7 +1489,7 @@ def build_bidding_docx(
                 ],
                 [3.8, 2.4, 2.4, 2.2, 2.2, 4.4],
                 highlight_cols={3, 4, 5},
-                empty_note="当前无通过排雷校验的有效定期复购甲方记录（全部异常或伪周期记录已自动隔离）。",
+                empty_note="本次没有足够的采购记录可用于估计复购周期。",
             )
 
         if pur_on:
@@ -1614,8 +1609,29 @@ def build_bidding_docx(
         for tr in triangles[:6]:
             l3_extra.append(["代理铁三角绑定", f"{tr.get('buyer', '-')} / {tr.get('agent', '-')} / {tr.get('winner', '-')}", f"合作 {tr.get('count', 0)} 次"])
         for sa in struct_anoms[:6]:
-            l3_extra.append([str(sa.get("type") or "结构/时序异常"), str(sa.get("title") or sa.get("target") or "-"), str(sa.get("detail") or sa.get("note") or "-")])
+            l3_extra.append([str(sa.get("type") or sa.get("anomaly_type") or "结构/时序异常"), str(sa.get("title") or sa.get("project_title") or sa.get("target") or "-"), str(sa.get("detail") or sa.get("note") or "-")])
         _add_styled_table(doc, ["核查维度", "涉及对象", "异常事实说明"], l3_extra, [3.4, 6.2, 7.8], highlight_cols={2})
+
+    probed_profs = [p for p in (forensics.get("probed_profiles") or []) if isinstance(p, Mapping)]
+    if deep_on and probed_profs:
+        _add_sub_heading(doc, f"（三）深度穿透主体工商、实控与司法风险体检（共 {len(probed_profs)} 家 · 区分当前与历史）")
+        _add_styled_table(
+            doc,
+            ["穿透主体", "成立/状态", "实控人", "当前/近12月风险", "历史风险(12月前)", "评级与涉诉"],
+            [
+                [
+                    str(p.get("name") or "-"),
+                    f"{p.get('found_time', '-')}\n{p.get('oper_status', '-')}",
+                    str(p.get("controllers") or "-"),
+                    str(p.get("current_risk_flags") or "无"),
+                    str(p.get("historical_risk_flags") or "无"),
+                    f"[{p.get('compliance_grade', '常规')}] 文书{p.get('current_judgment', 0)}/{p.get('judgment_total', 0)}",
+                ]
+                for p in probed_profs[:15]
+            ],
+            [3.8, 2.1, 2.6, 3.0, 3.2, 2.7],
+            highlight_cols={3, 5},
+        )
 
     # Section 7: 活跃采购方聚类与近期重点标讯明细
     _sec("主要采购方聚类与近期重点标讯明细", "列出本次样本高频活跃采购方及近期重点招投标/拟建公告明细（全量筛选与跟进请见配套 Excel 台账）。")
@@ -1645,7 +1661,7 @@ def build_bidding_docx(
             [
                 n.get("index", idx),
                 f"{_clean_text(n.get('info_type'), '-')}\n({_clean_text(n.get('role_or_project_type'), '-')})",
-                _clean_text(n.get("title"), "-")[:90],
+                __import__("docx_report_kit")._fit_complete_clauses(_clean_text(n.get("title"), "-"), max_chars=120, end_period=False),
                 _clean_text(n.get("region"), "-"),
                 _clean_text(n.get("amount_display"), "-"),
                 _clean_text(n.get("publish_date"), "-"),
@@ -1659,16 +1675,16 @@ def build_bidding_docx(
         empty_note="当前未检索到公开招投标公告明细记录。",
     )
 
-    # Section 8: 落地核查清单与指标口径专业术语注释
-    _sec("会审行动核查清单与指标口径专业术语注释", "可直接用于销售启动会与合规复核签批。")
+    # Section 8: 会审行动核查清单
+    _sec("会审行动核查清单", "可直接用于销售启动会与合规复核签批。")
     checklist_rows: List[List[str]] = [
         ["[ ] 商务前置对接", "优先核实拟建审批项目与主力采购标的的预算立项节点，尽早完成供应商入库与技术规格书沟通。"],
         ["[ ] 样本与全量复核", "对照「全量趋势看总体、近期样本看特征」口径，按需扩大分页深度复核大额标段明细与历史中标单价。"],
     ]
     if opp_on:
         checklist_rows.append([
-            "[ ] 商机排雷确认",
-            f"在配套 Excel 跟进台账中逐条核验有效复购窗口（{len(valid_potentials)} 条）与在期直采线索（{len(active_purchases)} 条），严防跟进已拦截的失真或过期线索。",
+            "[ ] 核对采购记录",
+            f"在配套 Excel 跟进台账中逐条核验有效复购窗口（{len(valid_potentials)} 条）与在期直采线索（{len(active_purchases)} 条），避免跟进已排除的异常或过期线索。",
         ])
     if deep_on:
         checklist_rows.append([
@@ -1683,6 +1699,9 @@ def build_bidding_docx(
         highlight_cols={1},
         cell_pad_v=42,
     )
+
+    _sec("口径与边界", "披露本次分析的数据范围、公开参考依据与阅读边界。")
+    _add_styled_table(doc, ["口径与边界维度", "说明"], cal_rows, [3.4, 14.0], highlight_cols={1}, cell_pad_v=38)
 
     _add_sub_heading(doc, "指标口径与专业术语注释")
     _add_styled_table(

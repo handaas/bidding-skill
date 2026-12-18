@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Mapping
 
 from bidding_profiles import render_dual_portrait_markdown
+from bidding_scenarios import get_scenario_meta, resolve_scenario_mode
 from bidding_visuals import BIDDING_GLOSSARY, highlight_conclusion_markdown
 from opportunity_model import build_bidding_opportunity_model
 
@@ -45,8 +46,10 @@ def render_brief_markdown(payload: Mapping[str, Any]) -> str:
         sec_idx += 1
         return f"## {num}、{title}"
 
+    scen_mode = resolve_scenario_mode(payload)
+    brief_prefix = get_scenario_meta(scen_mode)["brief_prefix"]
     lines: List[str] = [
-        f"# 标讯机会速报 · {model.get('subject_name', '-')}",
+        f"# {brief_prefix} · {model.get('subject_name', '-')}",
         "",
         _sec("口径与边界"),
         "",
@@ -60,11 +63,11 @@ def render_brief_markdown(payload: Mapping[str, Any]) -> str:
     ]
     if pot_on and pur_on:
         lines.append(
-            f"- **定期复购商机**：有效 `{len(valid_potentials)}` 条（拦截失真 `{len(distorted_potentials)}` 条）｜"
+            f"- **定期复购商机**：有效 `{len(valid_potentials)}` 条（排除异常 `{len(distorted_potentials)}` 条）｜"
             f"**企业直采线索**：在期 `{len(active_purchases)}` 条（过期参考 `{len(expired_purchases)}` 条）"
         )
     elif pot_on:
-        lines.append(f"- **定期复购商机**：有效 `{len(valid_potentials)}` 条（拦截失真 `{len(distorted_potentials)}` 条）")
+        lines.append(f"- **定期复购商机**：有效 `{len(valid_potentials)}` 条（排除异常 `{len(distorted_potentials)}` 条）")
     elif pur_on:
         lines.append(f"- **企业直采线索**：在期 `{len(active_purchases)}` 条（过期参考 `{len(expired_purchases)}` 条）")
     lines.extend([
@@ -83,13 +86,13 @@ def render_brief_markdown(payload: Mapping[str, Any]) -> str:
 
     # AI 潜在机会综合研判（仅当开启商机模块）
     if opp_on and (ai_opp or potentials or purchases):
-        lines.append(_sec("周期复购与潜在商机综合研判（已核查）"))
+        lines.append(_sec("复购周期与采购线索（已核查）"))
         lines.append("")
         if ai_opp.get("executive_judgment"):
             lines.append(f"> {highlight_conclusion_markdown(ai_opp['executive_judgment'])}")
             lines.append("")
         for warn in (ai_opp.get("data_distortion_warnings") or [])[:3]:
-            lines.append(f"- **排雷警示**：{highlight_conclusion_markdown(warn)}")
+            lines.append(f"- **异常记录说明**：{highlight_conclusion_markdown(warn)}")
         for card in (ai_opp.get("priority_opportunities") or [])[:5]:
             lines.append(
                 f"- **[{card.get('优先级', '-')}] {card.get('机会主题', '-')}**（{card.get('可信度', '-')}）｜"
@@ -97,7 +100,7 @@ def render_brief_markdown(payload: Mapping[str, Any]) -> str:
             )
         if pot_on and valid_potentials:
             lines.append("")
-            lines.append("### 经排雷有效定期复购商机 Top 5")
+            lines.append("### 有复购记录的采购方 Top 5")
             for p in valid_potentials[:5]:
                 lines.append(
                     f"- **{p['enterprise']}**｜{p['subject_matter']}｜周期 `{p['cycle_label']}`｜推算下次 `{p['next_purchase_date']}`｜可信度 `{p.get('credibility_level', '-')}`（{p.get('source_tag', '-')}）"
@@ -165,13 +168,28 @@ def render_brief_markdown(payload: Mapping[str, Any]) -> str:
             f"- 长期多次中标配对 `{fk.get('repeat_winner_pairs', 0)}` 组（最长连中 `{fk.get('max_consecutive_years', 0)}` 年）｜"
             f"铁三角绑定 `{fk.get('triangle_bindings', 0)}` 组｜结构/时序异常 `{fk.get('structural_anomalies', 0)}` 条"
         )
-    for r in (forensics.get("repeat_winners") or [])[:4]:
+    named_repeats = [r for r in (forensics.get("repeat_winners") or []) if str(r.get("buyer") or "-").strip() != "-"]
+    for r in (named_repeats or (forensics.get("repeat_winners") or []))[:4]:
         lines.append(f"- **长期中标**：`{r.get('buyer', '-')}` ← `{r.get('winner', '-')}`（中标 {r.get('win_count', 0)} 次 / {r.get('years_span', '-')} / 累计 {r.get('total_amount_display', '-')}）")
     if deep_on:
         for l in (forensics.get("buyer_winner_links") or [])[:4]:
             lines.append(f"- **招中标关联 [{l.get('severity', '-')}]**：{l.get('link_type', '-')} — `{l.get('chain', '-')}`")
         for c in (forensics.get("collusion_clues") or [])[:4]:
             lines.append(f"- **疑似串标/合规疑点 [{c.get('severity', '-')}]**：{c.get('clue_type', '-')} — `{c.get('chain', '-')}`")
+        all_profs = [p for p in (forensics.get("probed_profiles") or []) if isinstance(p, Mapping)]
+        cur_profs = [p for p in all_profs if str(p.get("current_risk_flags") or "无") not in ("", "-", "无")]
+        hist_profs = [
+            p for p in all_profs
+            if p not in cur_profs and str(p.get("historical_risk_flags") or "无") not in ("", "-", "无")
+        ]
+        if cur_profs:
+            cp_txt = "；".join(f"`{p['name']}`（{p.get('current_risk_flags')}）" for p in cur_profs[:4])
+            lines.append(f"- **当前/近12月风险穿透主体**（{len(cur_profs)} 家）：{cp_txt}")
+        else:
+            lines.append(f"- **当前/近12月风险穿透主体**：`0 家`（穿透 {len(all_profs)} 家主体近12个月均无经营异常、失信、限高或新增被执行）")
+        if hist_profs:
+            hp_txt = "；".join(f"`{p['name']}`（{p.get('historical_risk_flags')}）" for p in hist_profs[:4])
+            lines.append(f"- **仅历史风险记录主体（12个月前，近12月无新增）**（{len(hist_profs)} 家）：{hp_txt}")
     lines.append("")
 
     lines.append(_sec("关键指标与术语注释"))

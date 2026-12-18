@@ -20,6 +20,7 @@ import tempfile
 from typing import Any, Dict, List, Mapping, Sequence
 
 from bidding_profiles import render_dual_portrait_css, render_dual_portrait_html
+from bidding_scenarios import get_scenario_meta, resolve_scenario_mode
 from bidding_visuals import (
     highlight_conclusion_html,
     notice_type_badge_html,
@@ -50,23 +51,23 @@ def _render_forensic_network_svg(
     winners: List[str] = []
     for r in repeats[:6]:
         b, w = str(r.get("buyer") or "").strip(), str(r.get("winner") or "").strip()
-        if b and w:
+        if b and b != "-" and w and w != "-":
             if b not in buyers:
                 buyers.append(b)
             if w not in winners:
                 winners.append(w)
     for l in bw_links[:4]:
         b, w = str(l.get("buyer") or "").strip(), str(l.get("winner") or "").strip()
-        if b and w:
+        if b and b != "-" and w and w != "-":
             if b not in buyers:
                 buyers.append(b)
             if w not in winners:
                 winners.append(w)
     for c in collusions[:4]:
         a, b_ent = str(c.get("entity_a") or "").strip(), str(c.get("entity_b") or "").strip()
-        if a and a not in winners:
+        if a and a != "-" and a not in winners:
             winners.append(a)
-        if b_ent and b_ent not in winners:
+        if b_ent and b_ent != "-" and b_ent not in ("合规准入提示", "-") and b_ent not in winners:
             winners.append(b_ent)
     buyers = buyers[:6]
     winners = winners[:8]
@@ -82,11 +83,13 @@ def _render_forensic_network_svg(
         '<text x="615" y="20" font-size="11" font-weight="700" fill="#0f3a6e">中标 / 竞标主体（乙方）</text>',
         '<text x="260" y="20" font-size="10" fill="#64748b">蓝线=多次中标 · 红线=股权/人员关联 · 橙弧=同行竞标疑似关联</text>',
     ]
+    repeat_edges, ownership_edges, bidder_links = set(), set(), set()
     for r in repeats[:8]:
         b, w = str(r.get("buyer") or ""), str(r.get("winner") or "")
         if b in b_pos and w in w_pos:
             x1, y1 = b_pos[b]
             x2, y2 = w_pos[w]
+            repeat_edges.add((b, w))
             sw = min(4.5, 1.2 + float(r.get("win_count") or 1) * 0.5)
             parts.append(f'<line x1="{x1 + 110}" y1="{y1}" x2="{x2 - 8}" y2="{y2}" stroke="#0284c7" stroke-width="{sw:.1f}" opacity="0.55"/>')
     for l in bw_links[:6]:
@@ -94,12 +97,14 @@ def _render_forensic_network_svg(
         if b in b_pos and w in w_pos:
             x1, y1 = b_pos[b]
             x2, y2 = w_pos[w]
+            ownership_edges.add((b, w))
             parts.append(f'<line x1="{x1 + 110}" y1="{y1}" x2="{x2 - 8}" y2="{y2}" stroke="#dc2626" stroke-width="2.4" stroke-dasharray="5,3"/>')
     for c in collusions[:6]:
         a, b_ent = str(c.get("entity_a") or ""), str(c.get("entity_b") or "")
         if a in w_pos and b_ent in w_pos and a != b_ent:
             x1, y1 = w_pos[a]
             x2, y2 = w_pos[b_ent]
+            bidder_links.add(frozenset((a, b_ent)))
             parts.append(f'<path d="M {x1 + 220} {y1} Q 835 {(y1 + y2) / 2:.1f} {x2 + 220} {y2}" fill="none" stroke="#d97706" stroke-width="2" stroke-dasharray="4,2"/>')
     for name, (x, y) in b_pos.items():
         lbl = _esc(name[:16] + ("…" if len(name) > 16 else ""))
@@ -110,7 +115,18 @@ def _render_forensic_network_svg(
         parts.append(f'<rect x="{x}" y="{y - 13:.1f}" width="230" height="26" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1"/>')
         parts.append(f'<text x="{x + 8}" y="{y + 4:.1f}" font-size="11" fill="#0f172a">{lbl}</text>')
     parts.append("</svg>")
-    return "".join(parts)
+    from chart_evidence import describe_reading
+
+    reading = f"图中左侧绘有 {len(b_pos)} 个招标主体，右侧绘有 {len(w_pos)} 个中标或竞标主体。"
+    links = [
+        f"蓝线表示多次中标，共 {len(repeat_edges)} 组",
+        f"红线表示股权或人员关联，共 {len(ownership_edges)} 组",
+        f"橙色弧线表示待核验的竞标关联线索，共 {len(bidder_links)} 组",
+    ]
+    present = [label for label, edges in zip(links, (repeat_edges, ownership_edges, bidder_links)) if edges]
+    if present:
+        reading += "。".join(present) + "。"
+    return describe_reading("".join(parts), reading)
 
 
 def _chart_block(title: str, chart_type: str, spec: Dict[str, Any]) -> str:
@@ -414,7 +430,7 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
     if dp_body:
         portraits_html = (
             '<section class="sec-card" id="sec-portraits">'
-            f'{render_section_header_html(_next_num(), "招标画像与中标画像（双视角深度解析）", "左侧从甲方采购发包视角识别需求与预算，右侧从乙方中标供应视角评估交付能力与大客户盘，支持切换单侧精读。", "甲方发包 ⇄ 乙方中标")}'
+            f'{render_section_header_html(_next_num(), "企业招标与中标情况", "左侧从甲方采购发包视角识别需求与预算，右侧从乙方中标供应视角评估交付能力与主要客户，支持切换单侧精读。", "甲方发包 ⇄ 乙方中标")}'
             f'{dp_body}'
             '</section>'
         )
@@ -447,7 +463,7 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
         if pot_on and pur_on:
             opp_title = f"周期复购与潜在商机池（有效复购 {len(valid_potentials)} 条 / 在期直采 {len(active_purchases)} 条；拦截异常 {len(distorted_potentials) + len(expired_purchases)} 条）"
         elif pot_on:
-            opp_title = f"周期复购与潜在商机池（有效 {len(valid_potentials)} 条；拦截失真 {len(distorted_potentials)} 条）"
+            opp_title = f"周期复购与潜在商机池（有效 {len(valid_potentials)} 条；排除异常 {len(distorted_potentials)} 条）"
         else:
             opp_title = f"周期复购与潜在商机 · 企业直采需求（在期 {len(active_purchases)} 条；过期 {len(expired_purchases)} 条）"
         if opp_inner:
@@ -463,16 +479,51 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
         f_repeats, f_bw_links if deep_on else [], f_collusions if deep_on else []
     )
     f_title = (
-        "深度取证：长期多次中标、招中标股权穿透（1–4级）与疑似串标核验"
+        "重复中标、股权关联（1–4 层）与疑似串标核查"
         if deep_on
-        else "深度取证：长期多次中标黏性与时序结构异常分析"
+        else "重复中标与中标时间分布核查"
     )
     f_sec_num = _next_num()
     forensic_inner = render_forensic_cards_html(forensics, deep_on=deep_on, network_svg=forensic_svg)
+    probed_profs = [p for p in (forensics.get("probed_profiles") or []) if isinstance(p, Mapping)]
+    probed_tbl_html = ""
+    if deep_on and probed_profs:
+        pr_rows = []
+        for p in probed_profs:
+            grade = str(p.get("compliance_grade") or "常规")
+            g_cls = "bv-sev-high" if grade == "高关注" else ("bv-sev-mid" if grade == "中关注" else "bv-sev-low")
+            cur_f = str(p.get("current_risk_flags") or "无")
+            hist_f = str(p.get("historical_risk_flags") or "无")
+            cur_html = (
+                f"<span style='color:#dc2626;font-weight:700;'>{_esc(cur_f)}</span>"
+                if cur_f not in ("", "-", "无")
+                else "<span style='color:#059669;font-weight:600;'>无（近12月零新增）</span>"
+            )
+            hist_html = (
+                f"<span style='color:#64748b;'>{_esc(hist_f)}</span>"
+                if hist_f not in ("", "-", "无")
+                else "<span style='color:var(--muted);'>无</span>"
+            )
+            lit_s = f"近12月文书 {p.get('current_judgment', 0)} / 累计 {p.get('judgment_total', 0)}；开庭 {p.get('kaiting_total', 0)}"
+            pr_rows.append(
+                f"<tr><td><strong>{_esc(p.get('name'))}</strong><div style='font-size:11px;color:var(--muted);'>{_esc(p.get('role_tag') or '穿透主体')} · 法代：{_esc(p.get('legal_rep'))}</div></td>"
+                f"<td style='white-space:nowrap;'>{_esc(p.get('found_time'))}<div style='font-size:11px;color:var(--muted);'>{_esc(p.get('oper_status'))}</div></td>"
+                f"<td>{_esc(p.get('controllers') or '-')}</td>"
+                f"<td>{cur_html}</td>"
+                f"<td>{hist_html}</td>"
+                f"<td><span class='bv-sev {g_cls}'>{_esc(grade)}</span><div style='font-size:11px;color:var(--muted);margin-top:2px;'>{_esc(lit_s)}</div></td></tr>"
+            )
+        probed_tbl_html = (
+            '<div style="margin-top:14px;">'
+            f'<div style="font-size:13px;font-weight:700;color:var(--navy);margin-bottom:6px;">关联主体的工商登记、实控人与司法记录（共 {len(probed_profs)} 家 · 区分当前/近12月与历史）</div>'
+            '<div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">口径说明：当前风险包含工商当前经营异常/非正常存续及近12个月内立案执行的记录；12个月以前记录单列为历史风险（可能已结案或移出名单），不混入当前风险。</div>'
+            '<table><thead><tr><th>关联主体与角色</th><th>成立与状态</th><th>实际控制人</th><th>当前 / 近12个月风险</th><th>历史风险（12个月前）</th><th>合规评级与涉诉</th></tr></thead>'
+            f'<tbody>{"".join(pr_rows)}</tbody></table></div>'
+        )
     forensic_section_html = (
         '<section class="sec-card" id="sec-forensics">'
-        f'{render_section_header_html(f_sec_num, f_title, "结合招投标明细统计与跨工商股权/高管/司法风控核查，客观呈现高频绑定与合规核查证据链。", "客观证据链 · 合规初筛")}'
-        f'{forensic_inner}'
+        f'{render_section_header_html(f_sec_num, f_title, "按公告核对采购方与中标企业的合作次数。股权、高管和司法记录单独列示，供进一步核查。", "公告与关联记录")}'
+        f'{forensic_inner}{probed_tbl_html}'
         '</section>'
     )
 
@@ -506,7 +557,7 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
     if opp_section_html:
         nav_links.append(("#sec-opps", "周期复购与潜在商机"))
     nav_links.extend([
-        ("#sec-forensics", "深度取证"),
+        ("#sec-forensics", "重复中标核查"),
         ("#sec-buyers", "活跃采购方"),
         ("#sec-ledger", "标讯台账"),
         ("#sec-glossary", "术语注释"),
@@ -522,17 +573,33 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
     if pur_on:
         sub_opp_part += f" | 在期直采：{len(active_purchases)} 条"
 
-    if pot_on and pur_on:
+    scen_mode = resolve_scenario_mode(payload)
+    scen_meta = get_scenario_meta(scen_mode)
+    board_title = scen_meta["html_prefix"]
+    if scen_mode == "compliance":
+        fk_c = forensics.get("summary_kpis") or {}
+        cur_risk_cnt = sum(1 for p in probed_profs if str(p.get("current_risk_flags") or "无") not in ("", "-", "无"))
+        hist_risk_cnt = sum(
+            1 for p in probed_profs
+            if str(p.get("current_risk_flags") or "无") in ("", "-", "无")
+            and str(p.get("historical_risk_flags") or "无") not in ("", "-", "无")
+        )
+        opp_kpi_card_html = (
+            f'<div class="kpi kpi-accent"><div class="label">穿透主体 / 当前风险 / 历史提示</div>'
+            f'<div class="val">{fk_c.get("probed_entities", len(probed_profs))} 家 / {cur_risk_cnt} / {hist_risk_cnt}</div>'
+            f'<div class="hint">近12月风险 {cur_risk_cnt} 家 · 仅12月前历史记录 {hist_risk_cnt} 家 · 招中标关联 {fk_c.get("buyer_winner_links", 0)} 条</div></div>'
+        )
+    elif pot_on and pur_on:
         opp_kpi_card_html = (
             f'<div class="kpi kpi-accent"><div class="label">有效复购 / 在期直采</div>'
             f'<div class="val">{len(valid_potentials)} / {len(active_purchases)} 条</div>'
-            f'<div class="hint">已拦截失真预测 {len(distorted_potentials)} 条 / 过期直采 {len(expired_purchases)} 条</div></div>'
+            f'<div class="hint">已排除异常预测 {len(distorted_potentials)} 条 / 过期直采 {len(expired_purchases)} 条</div></div>'
         )
     elif pot_on:
         opp_kpi_card_html = (
             f'<div class="kpi kpi-accent"><div class="label">有效定期复购商机</div>'
             f'<div class="val">{len(valid_potentials)} 条</div>'
-            f'<div class="hint">原始 {len(potentials)} 条，拦截失真预测 {len(distorted_potentials)} 条</div></div>'
+            f'<div class="hint">原始 {len(potentials)} 条，排除异常预测 {len(distorted_potentials)} 条</div></div>'
         )
     elif pur_on:
         opp_kpi_card_html = (
@@ -578,7 +645,7 @@ def render_cockpit_html(payload: Mapping[str, Any]) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{_esc(subject_name)} · 标讯机会决策看板</title>
+<title>{_esc(subject_name)} · {_esc(board_title)}</title>
 <style>
 :root {{
   --bg:#f4f7fb; --card:#ffffff; --ink:#0f172a; --muted:#64748b;
@@ -692,13 +759,13 @@ tr:hover td{{background:rgba(2,132,199,.06);}}
 <header class="topbar">
   <div>
     <div class="topbar-title-row">
-      <h1>{_esc(subject_name)} · 标讯机会决策看板</h1>
+      <h1>{_esc(subject_name)} · {_esc(board_title)}</h1>
       {role_pill}{ai_pill}
     </div>
     <div class="sub">运行模式：{_esc(model.get('mode'))} | 公告与拟建明细：{kpis.get('notice_count', 0)} 条{sub_opp_part} | 数据形态：{_esc(status_label)} | 生成日期：{_esc(generated_at)}</div>
   </div>
   <div class="actions">
-    <button class="btn" id="btnTheme" type="button">切换暗夜/晴空</button>
+    <button class="btn" id="btnTheme" type="button">切换显示主题</button>
     <button class="btn" id="btnReset" type="button">重置筛选</button>
     <button class="btn" id="btnCsv" type="button">导出筛选 CSV</button>
     <button class="btn btn-primary" onclick="window.print()" type="button">打印 / 导出 PDF</button>
@@ -721,7 +788,7 @@ tr:hover td{{background:rgba(2,132,199,.06);}}
   {forensic_section_html}
   {buyers_section_html}
   <section class="sec-card table-card" id="sec-ledger">
-    {render_section_header_html(ledger_sec_num, "标讯公告与拟建项目交互台账", "支持按公告类型快捷芯片、省区、最低金额与关键词实时筛选，并一键导出 CSV；“-”表示原文未披露金额或采购方，标注“同项目多阶段”表示该记录与同项目其他公告已归组防重复计数。", "支持多维检索与 CSV 导出", title_suffix_html=f"（<span id='tblCount'>{len(notices)}</span> 条）")}
+    {render_section_header_html(ledger_sec_num, "标讯公告与拟建项目交互台账", "按公告类型、省区、最低金额或关键词筛选后，可导出所选记录；“-”表示原文未披露金额或采购方，标注“同项目多阶段”表示该记录与同项目其他公告已归组防重复计数。", "支持多维检索与 CSV 导出", title_suffix_html=f"（<span id='tblCount'>{len(notices)}</span> 条）")}
     {qf_chips_html}
     <div class="filter-bar" style="margin-bottom:12px;">
       <div class="fgroup"><label>公告类型</label><select id="fType"><option value="">全部类型</option>{"".join(f"<option value='{_esc(x)}'>{_esc(x)}</option>" for x in types_opt)}</select></div>
@@ -736,7 +803,7 @@ tr:hover td{{background:rgba(2,132,199,.06);}}
     </table>
   </section>
   {glossary_section_html}
-  <footer class="print-footer">{_esc(subject_name)} · 标讯机会决策看板 · 生成时间 {_esc(generated_at)}</footer>
+  <footer class="print-footer">{_esc(subject_name)} · {_esc(board_title)} · 生成时间 {_esc(generated_at)}</footer>
 </main>
 <script>
 const ALL_NOTICES = {notices_json};
@@ -889,13 +956,19 @@ def cockpit_html_to_pdf(html_str: str, pdf_path: pathlib.Path) -> pathlib.Path:
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            try:
-                browser = p.chromium.launch(channel="chrome", headless=True)
-            except Exception:
+            browser = None
+            for _lkw in ({"headless": True}, {"channel": "chrome", "headless": True}, {"channel": "msedge", "headless": True}):
+                try:
+                    browser = p.chromium.launch(**_lkw)
+                    break
+                except Exception:
+                    continue
+            if browser is None:
                 browser = p.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1240, "height": 900})
             page.goto(f"file://{tmp_path.resolve()}", wait_until="load")
             page.wait_for_timeout(500)
+            page.evaluate("document.querySelectorAll('details.v2-appendix-details').forEach(function(d){ d.open = true; })")
             page.pdf(
                 path=str(pdf_path),
                 format="A4",

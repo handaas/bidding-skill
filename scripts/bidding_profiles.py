@@ -18,6 +18,8 @@ from bidding_hygiene import (
     normalize_entity_key,
     parse_clean_amount_wan,
 )
+from chart_evidence import describe_svg
+
 from bidding_visuals import (
     highlight_conclusion_html,
     highlight_conclusion_markdown,
@@ -644,7 +646,7 @@ def build_dual_bidding_profiles(
                 "、".join(f"{p['名称']}({p['合作次数']}次)" for p in t_detail["top_partners"][:3])
                 if t_detail["top_partners"] else "本次明细样本未披露中标方名单"
             ) + (f"｜常用代理：{t_detail['top_agents'][0]['代理机构']}" if t_detail["top_agents"] else ""),
-            "招标画像综合研判": t_narrative,
+            "招标情况分析": t_narrative,
         }
 
     # --- 2. 中标画像（供应商/乙方视角）---
@@ -708,7 +710,7 @@ def build_dual_bidding_profiles(
         if w_subj_conc:
             basis_note = "（按公开全量占比口径）" if w_subj_conc["basis"] == "upstream_share" else "（按返回统计项内合计）"
             parts_w.append(
-                f"核心优势赛道聚焦「{'、'.join(w_subj_conc['top_names'])}」，首位中标标的占比 {w_subj_conc['top_share_display']}，"
+                f"主要中标品类为「{'、'.join(w_subj_conc['top_names'])}」，首位中标标的占比 {w_subj_conc['top_share_display']}，"
                 f"CR3 约 {w_subj_conc['cr_pct']:.1f}%{basis_note}。"
             )
         if w_area_conc or w_amt_conc or w_detail["sum_amount_wan"] is not None:
@@ -735,7 +737,7 @@ def build_dual_bidding_profiles(
             max(w_detail["partner_segments"].items(), key=lambda x: x[1])[0]
             if w_detail["partner_segments"] else "主力甲方客户群"
         )
-        w_action = f"可依托其「{top_wins}」中标交付主战场与「{seg_hint}」客户盘，开展中标项目二次配套分包、联合体协同或同客群竞对突破。"
+        w_action = f"可结合其在「{top_wins}」领域的中标记录和「{seg_hint}」客户的采购记录，核查项目是否允许分包或联合投标。"
 
     w_kpis: List[Dict[str, str]] = []
     if win_has_data:
@@ -813,7 +815,7 @@ def build_dual_bidding_profiles(
                 if w_detail["partner_segments"] else ""
             ),
             "中标时间节奏": w_detail["rhythm"],
-            "中标画像综合研判": w_narrative,
+            "中标情况分析": w_narrative,
         }
 
     # --- 3. 双视角协同研判与力量对比 ---
@@ -1084,6 +1086,7 @@ def _render_mini_trend_svg(trend: Mapping[str, Any], *, bar_color: str, peak_col
         f'<svg viewBox="0 0 {w} {h}" width="100%" style="max-height:108px;display:block;overflow:visible;" xmlns="http://www.w3.org/2000/svg">',
         f'<line class="dp-svg-axis" x1="{pad_l}" y1="{h - pad_b}" x2="{w - pad_r}" y2="{h - pad_b}" stroke="#cbd5e1" stroke-width="1"/>',
     ]
+    shown_years, shown_counts = [], []
     for idx, b in enumerate(bars):
         bh = max(4.0, chart_h * (float(b.get("height_pct") or 10.0) / 100.0))
         cx = pad_l + idx * slot + slot / 2.0
@@ -1102,12 +1105,17 @@ def _render_mini_trend_svg(trend: Mapping[str, Any], *, bar_color: str, peak_col
         svg_parts.append(
             f'<text x="{cx:.1f}" y="{max(11.0, y - 4):.1f}" text-anchor="middle" font-size="9.5" font-weight="{"700" if is_peak else "600"}" {val_attr}>{_esc(cnt_lbl)}</text>'
         )
-        yr_lbl = str(b.get("year") or "") + ("*" if is_partial else "")
+        year = str(b.get("year") or "")
+        yr_lbl = year + ("*" if is_partial else "")
+        shown_years.append(year + ("（截至采集日）" if is_partial else ""))
+        shown_counts.append(cnt_lbl)
         svg_parts.append(
             f'<text class="dp-svg-yr" x="{cx:.1f}" y="{h - 8}" text-anchor="middle" font-size="9.5">{_esc(yr_lbl)}</text>'
         )
     svg_parts.append("</svg>")
-    return "".join(svg_parts)
+    return describe_svg("".join(svg_parts), {
+        "type": "line", "unit": "次", "x": shown_years, "series": [{"data": shown_counts}],
+    })
 
 
 def _render_portrait_side_card(
@@ -1313,7 +1321,7 @@ def _render_portrait_side_card(
     summary_txt = str(profile.get("summary") or "").strip()
     action_txt = str(profile.get("action_takeaway") or "").strip()
     footer_html = (
-        f'<div class="dp-callout"><strong>{"招标画像综合研判" if is_tender else "中标画像综合研判"}：</strong>{highlight_conclusion_html(summary_txt)}</div>'
+        f'<div class="dp-callout"><strong>{"招标情况分析" if is_tender else "中标情况分析"}：</strong>{highlight_conclusion_html(summary_txt)}</div>'
         if summary_txt else ""
     ) + (
         f'<div class="dp-action"><strong>{"甲方切入建议" if is_tender else "乙方生态切入建议"}：</strong>{highlight_conclusion_html(action_txt)}</div>'

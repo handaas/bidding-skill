@@ -133,7 +133,7 @@ def select_probe_targets(
 
     for item in raw_items:
         buyers = _names_from_org_list(item.get("biddingPurchasingInfoList")) or _names_from_org_list(item.get("purchasingBidderList"))
-        winners = _names_from_org_list(item.get("biddingWinningInfoList"))
+        winners = _names_from_org_list(item.get("biddingWinningInfoList")) or _names_from_org_list(item.get("winningBidderList"))
         cands = _extract_candidates_from_text(_s(item.get("contentExcerpt") or item.get("biddingContent")))
         for b in buyers:
             scores[b] = scores.get(b, 0) + 4
@@ -494,15 +494,17 @@ def build_bidding_forensics(
         subjects = [str(s) for s in (item.get("subjectMatterList") or item.get("biddingSubjectMatter") or []) if s]
 
         buyers = _names_from_org_list(item.get("biddingPurchasingInfoList")) or _names_from_org_list(item.get("purchasingBidderList"))
-        winners = _names_from_org_list(item.get("biddingWinningInfoList"))
+        winners = _names_from_org_list(item.get("biddingWinningInfoList")) or _names_from_org_list(item.get("winningBidderList"))
         agents = _names_from_org_list(item.get("biddingAgentInfoList"))
+        if not search_mode and not buyers and role == "招标" and subject_name and subject_name != "-":
+            buyers = [subject_name]
         if not search_mode and not winners and role in ("中标", "候选") and subject_name and subject_name != "-":
             winners = [subject_name]
         cands = _extract_candidates_from_text(_s(item.get("contentExcerpt") or item.get("biddingContent")))
         all_bidders = list(dict.fromkeys([*winners, *cands]))
 
         # Capture announcement contact phone overlap across organizations
-        for org_list in (item.get("biddingWinningInfoList"), item.get("biddingPurchasingInfoList"), item.get("purchasingBidderList")):
+        for org_list in (item.get("biddingWinningInfoList"), item.get("winningBidderList"), item.get("biddingPurchasingInfoList"), item.get("purchasingBidderList")):
             if isinstance(org_list, list):
                 for org in org_list:
                     if isinstance(org, Mapping):
@@ -513,14 +515,14 @@ def build_bidding_forensics(
         # L3 Check A: Buyer × Winner repeat & consecutive year tracking
         is_win_notice = (
             ("采购意向" not in itype and "招标公告" not in itype)
-            and (role in ("中标", "候选") or any(k in itype for k in ("中标", "成交", "结果", "候选", "合同")))
+            and (role in ("中标", "候选") or any(k in itype for k in ("中标", "成交", "结果", "候选", "合同", "单一来源")))
         )
         for b in (buyers or ["-"]):
             if b != "-":
                 buyer_totals[b] = buyer_totals.get(b, 0) + 1
                 buyer_winner_sets.setdefault(b, set()).update(w for w in all_bidders if w != b)
             for w in winners:
-                if w == b or (not is_win_notice and not item.get("biddingWinningInfoList")):
+                if w == b or (not is_win_notice and not (item.get("biddingWinningInfoList") or item.get("winningBidderList"))):
                     continue
                 if b == "-" and not is_win_notice:
                     continue
@@ -735,9 +737,12 @@ def build_bidding_forensics(
             })
 
     # Shell / Risk bidder check on probed winners
-    probed_profiles_rows: List[Dict[str, str]] = []
+    probed_profiles_rows: List[Dict[str, Any]] = []
     seen_prof_names: set[str] = set()
     winner_set = {rw["winner"] for rw in repeat_winners}
+    winner_wins_map: Dict[str, int] = {}
+    for rw in repeat_winners:
+        winner_wins_map[rw["winner"]] = winner_wins_map.get(rw["winner"], 0) + int(rw.get("win_count") or 0)
     for prof in profiles.values():
         pname = str(prof.get("name") or "")
         if not pname or pname in seen_prof_names or not prof.get("probed"):
@@ -745,24 +750,105 @@ def build_bidding_forensics(
         seen_prof_names.add(pname)
         paid_val = prof.get("paid_capital_val")
         paid_str = f"{paid_val:,.2f} 万元" if isinstance(paid_val, (int, float)) else "-"
-        rflags = "、".join(prof.get("risk_flags") or []) or "无显著风险标签"
+        reg_val = prof.get("reg_capital_val")
+        reg_str = f"{reg_val:,.2f} 万元" if isinstance(reg_val, (int, float)) else "-"
+        lit_s = prof.get("litigation_stats") if isinstance(prof.get("litigation_stats"), Mapping) else {}
+        enf_n = int(lit_s.get("enforcement_total") or 0)
+        dis_n = int(lit_s.get("dishonest_total") or 0)
+        lim_n = int(lit_s.get("limited_total") or 0)
+        jd_n = int(lit_s.get("judgment_total") or 0)
+        kt_n = int(lit_s.get("kaiting_total") or 0)
+        cur_enf = int(lit_s.get("current_enforcement") or 0)
+        hist_enf = int(lit_s.get("historical_enforcement") if lit_s.get("historical_enforcement") is not None else max(0, enf_n - cur_enf))
+        cur_dis = int(lit_s.get("current_dishonest") or 0)
+        hist_dis = int(lit_s.get("historical_dishonest") if lit_s.get("historical_dishonest") is not None else max(0, dis_n - cur_dis))
+        cur_lim = int(lit_s.get("current_limited") or 0)
+        hist_lim = int(lit_s.get("historical_limited") if lit_s.get("historical_limited") is not None else max(0, lim_n - cur_lim))
+        cur_jd = int(lit_s.get("current_judgment") or 0)
+        cur_kt = int(lit_s.get("current_kaiting") or 0)
+
+        cur_flags_list = list(prof.get("current_risk_flags") or [])
+        hist_flags_list = list(prof.get("historical_risk_flags") or [])
+        if not cur_flags_list and not hist_flags_list and prof.get("risk_flags"):
+            # Backward compatibility for synthetic/legacy mock profiles
+            cur_flags_list = list(prof.get("risk_flags") or [])
+        cur_flags_str = "、".join(cur_flags_list) or "无"
+        hist_flags_str = "、".join(hist_flags_list) or "无"
+        rflags = "、".join([*cur_flags_list, *hist_flags_list]) or "无显著风险标签"
+
+        has_cur_high = bool(
+            cur_dis > 0 or cur_lim > 0 or cur_enf >= 3
+            or any("异常" in f or "非正常存续" in f for f in cur_flags_list)
+        )
+        has_cur_mid = bool(cur_enf > 0 or cur_flags_list)
+        has_hist_severe = bool(hist_dis > 0 or hist_lim > 0)
+        has_hist_any = bool(hist_enf > 0 or hist_flags_list)
+        if has_cur_high:
+            comp_grade = "高关注"
+        elif has_cur_mid or has_hist_severe:
+            comp_grade = "中关注"
+        elif has_hist_any:
+            comp_grade = "历史提示"
+        else:
+            comp_grade = "常规"
+
         probed_profiles_rows.append({
             "name": pname,
+            "role_tag": "目标主体" if pname == subject_name else ("中标/候选主体" if pname in winner_set else "关联/采购主体"),
+            "win_count": winner_wins_map.get(pname, 0),
             "legal_rep": str(prof.get("legal_rep") or "-"),
             "found_time": str(prof.get("found_time") or "-"),
             "oper_status": str(prof.get("oper_status") or "-"),
+            "reg_capital": reg_str,
             "paid_capital": paid_str,
             "controllers": "、".join(prof.get("controllers") or []) or "-",
+            "enforcement_total": enf_n,
+            "dishonest_total": dis_n,
+            "limited_total": lim_n,
+            "judgment_total": jd_n,
+            "kaiting_total": kt_n,
+            "current_enforcement": cur_enf,
+            "historical_enforcement": hist_enf,
+            "current_dishonest": cur_dis,
+            "historical_dishonest": hist_dis,
+            "current_limited": cur_lim,
+            "historical_limited": hist_lim,
+            "current_judgment": cur_jd,
+            "current_kaiting": cur_kt,
+            "latest_enforcement_date": str(lit_s.get("latest_enforcement_date") or "-"),
+            "latest_limited_date": str(lit_s.get("latest_limited_date") or "-"),
+            "latest_dishonest_date": str(lit_s.get("latest_dishonest_date") or "-"),
+            "latest_enforcement": str(lit_s.get("latest_enforcement") or "-"),
+            "current_risk_flags": cur_flags_str,
+            "historical_risk_flags": hist_flags_str,
+            "compliance_grade": comp_grade,
             "risk_flags": rflags,
         })
-        if pname in winner_set and prof.get("risk_flags"):
+        if pname in winner_set and cur_flags_list:
+            sev_r = "高关注" if has_cur_high else "中关注"
             collusion_clues.append({
                 "entity_a": pname,
-                "entity_b": "合规准入提示",
-                "clue_type": "带风控标签中标核验",
-                "severity": "中关注",
-                "chain": f"{pname} ─[携风险标签中标]→ {rflags}",
-                "detail": "中标方存在公开经营异常或涉诉失信记录，建议核查招标资格审查合规性",
+                "entity_b": "当前/近期风控提示",
+                "clue_type": "当前/近12月风控标签中标核验",
+                "severity": sev_r,
+                "chain": f"{pname} ─[当前/近12月风险]→ {cur_flags_str}",
+                "detail": (
+                    f"中标方存在当前或近12个月内公开风控记录（{cur_flags_str}；历史记录：{hist_flags_str}；近12月文书 {cur_jd} / 累计 {jd_n} 份），"
+                    "建议立即核查投标资格审查表与信用中国实时状态"
+                ),
+            })
+        elif pname in winner_set and hist_flags_list:
+            sev_h = "中关注" if has_hist_severe else "提示"
+            collusion_clues.append({
+                "entity_a": pname,
+                "entity_b": "历史风险复核（非当前）",
+                "clue_type": "历史风险记录核验（近12月无新增）",
+                "severity": sev_h,
+                "chain": f"{pname} ─[12个月前历史记录]→ {hist_flags_str}",
+                "detail": (
+                    f"当前及近12个月内未检出新增被执行/失信/限高记录；仅存 12 个月以前的历史记录（{hist_flags_str}；累计文书 {jd_n} 份 / 开庭 {kt_n} 次），"
+                    "大概率已结案或移出名单，仅作历史信用背景参考，正式准入前按需复核实时状态"
+                ),
             })
         if pname in winner_set and isinstance(paid_val, (int, float)) and paid_val == 0 and (prof.get("zero_paid_holders") or 0) > 0:
             # Check if founded < 730 days (<=2 years; <=180d high alert) before any win

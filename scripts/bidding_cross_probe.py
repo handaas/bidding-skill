@@ -12,6 +12,8 @@ import pathlib
 import sys
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
+from mcp_server_wrapper import local_stdio_env
+
 
 # 单 MCP 闭环配置：生产环境严格仅连接当前 Skill 专属 MCP 服务（bidding-mcp-server）；
 # 仅在研发测试阶段显式设置 HANDAAS_ALLOW_EXPERIMENTAL_CROSS_MCP=1 时才允许跨源实验探查。
@@ -88,13 +90,8 @@ def _get_connection(domain: str = "own") -> Optional[Dict[str, str]]:
     return _get_experimental_connection(domain)
 
 
-def _resolve_wrapper_path() -> Optional[pathlib.Path]:
-    here = pathlib.Path(__file__).resolve()
-    for base in (here.parents[1], here.parents[2] if len(here.parents) > 2 else here.parents[1]):
-        cand = base / "assets" / "mcp_server_wrapper.py"
-        if cand.is_file():
-            return cand
-    return None
+def _resolve_wrapper_path() -> pathlib.Path:
+    return pathlib.Path(__file__).resolve().parent / "mcp_server_wrapper.py"
 
 
 def _env(*names: str) -> Optional[str]:
@@ -405,8 +402,8 @@ class _SiblingClient:
                 spath = pathlib.Path(conn["server_path"])
                 cwd = str(spath.resolve().parents[1])
                 wp = _resolve_wrapper_path()
-                wrapper_args = [str(wp), str(spath)] if wp else [str(spath), "stdio"]
-                params = StdioServerParameters(command=_sys_exec(), args=wrapper_args, env=None, cwd=cwd)
+                wrapper_args = [str(wp), str(spath)]
+                params = StdioServerParameters(command=_sys_exec(), args=wrapper_args, env=local_stdio_env(), cwd=cwd)
                 streams = await self._stack.enter_async_context(stdio_client(params))
                 r, w, *_ = streams
             session = await self._stack.enter_async_context(ClientSession(r, w))
@@ -550,24 +547,167 @@ def _normalize_single_entity(
 
     lt = _as_result(lit_res) if not _is_err(lit_res) else {}
     lit_profile = lt.get("profile") if isinstance(lt, dict) and isinstance(lt.get("profile"), dict) else (lt if isinstance(lt, dict) else {})
-    risk_flags: List[str] = []
+
+    import datetime as _dt
+    import re as _re
+
+    today_d = _dt.date.today()
+    cutoff_12m = today_d - _dt.timedelta(days=365)
+
+    def _pick_int(d: Mapping[str, Any], *keys: str) -> int:
+        for k in keys:
+            v = d.get(k)
+            if v is not None:
+                try:
+                    return int(v)
+                except (ValueError, TypeError):
+                    pass
+        return 0
+
+    def _parse_rec_date(rec: Mapping[str, Any], date_keys: Sequence[str], case_keys: Sequence[str] = ()) -> Optional[_dt.date]:
+        for dk in date_keys:
+            raw_d = str(rec.get(dk) or "").strip()
+            m_iso = _re.search(r"(20\d{2}|19\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", raw_d)
+            if m_iso:
+                try:
+                    return _dt.date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+                except ValueError:
+                    pass
+        for ck in case_keys:
+            raw_c = str(rec.get(ck) or "").strip()
+            m_yr = _re.search(r"[（(](20\d{2}|19\d{2})[）)]", raw_c)
+            if m_yr:
+                yr = int(m_yr.group(1))
+                # Use mid-year estimate when only case-number year is available
+                return _dt.date(yr, 6, 30) if yr < today_d.year else today_d
+        return None
+
+    def _split_recent_hist(
+        items: Any, total: int, date_keys: Sequence[str], case_keys: Sequence[str] = ()
+    ) -> tuple[int, int, str, str, str]:
+        """Split cumulative risk items into (current_12m, historical_older, latest_cur_date, latest_hist_date, latest_detail)."""
+        lst = [x for x in (items or []) if isinstance(x, Mapping)] if isinstance(items, list) else []
+        cur_n = 0
+        latest_d: Optional[_dt.date] = None
+        latest_cur_d: Optional[_dt.date] = None
+        latest_hist_d: Optional[_dt.date] = None
+        latest_detail = "-"
+        for rec in lst:
+            d = _parse_rec_date(rec, date_keys, case_keys)
+            if d is not None:
+                if d >= cutoff_12m:
+                    cur_n += 1
+                    if latest_cur_d is None or d > latest_cur_d:
+                        latest_cur_d = d
+                else:
+                    if latest_hist_d is None or d > latest_hist_d:
+                        latest_hist_d = d
+                if latest_d is None or d > latest_d:
+                    latest_d = d
+                    cn = ""
+                    for ck in case_keys:
+                        if rec.get(ck):
+                            cn = str(rec.get(ck)).strip()
+                            break
+                    latest_detail = f"{d.isoformat()} {cn}".strip()
+        if total <= 0 and lst:
+            total = len(lst)
+        hist_n = max(0, total - cur_n)
+        return (
+            cur_n,
+            hist_n,
+            (latest_cur_d.isoformat() if latest_cur_d else "-"),
+            (latest_hist_d.isoformat() if latest_hist_d else "-"),
+            latest_detail,
+        )
+
+    lp = lit_profile if isinstance(lit_profile, dict) else {}
+    dishonest_cnt = _pick_int(lp, "edTotal", "dishonestCount", "sxCount")
+    limited_cnt = _pick_int(lp, "limitedTotal", "limitHighCount", "xgCount")
+    enforcement_cnt = _pick_int(lp, "enforcementTotal", "executedCount", "bzxrCount")
+    judgment_cnt = _pick_int(lp, "jdTotal", "judgmentCount")
+    kaiting_cnt = _pick_int(lp, "caKaitingTotal", "kaitingCount")
+    lian_cnt = _pick_int(lp, "caLianTotal", "lianCount")
+
+    cur_dis, hist_dis, latest_cur_dis_d, latest_hist_dis_d, _ = _split_recent_hist(
+        lp.get("edList") or lp.get("dishonestList"),
+        dishonest_cnt,
+        ("efCaseCreateTime", "edPublishDate", "publishDate", "regDate"),
+        ("efCaseNumberDetail", "caseNumber", "caseCode"),
+    )
+    cur_lim, hist_lim, latest_cur_lim_d, latest_hist_lim_d, _ = _split_recent_hist(
+        lp.get("limitedList") or lp.get("limitHighList"),
+        limited_cnt,
+        ("efCaseCreateTime", "publishDate", "caseCreateTime"),
+        ("efCaseNumberDetail", "caseNumber", "caseCode"),
+    )
+    cur_enf, hist_enf, latest_cur_enf_d, latest_hist_enf_d, latest_ef = _split_recent_hist(
+        lp.get("enforcementList"),
+        enforcement_cnt,
+        ("efCaseCreateTime", "caseCreateTime", "publishDate"),
+        ("efCaseNumberDetail", "caseNumber", "caseCode"),
+    )
+    cur_jd, hist_jd, _, _, _ = _split_recent_hist(
+        lp.get("jdList"),
+        judgment_cnt,
+        ("jdPublishDate", "publishDate", "judgeDate"),
+        ("jdCaseNumber", "caseNumber"),
+    )
+    cur_kt, hist_kt, _, _, _ = _split_recent_hist(
+        lp.get("caKaitingList"),
+        kaiting_cnt,
+        ("caPublishDate", "publishDate", "hearingDate"),
+        ("caRelatedCaseNumber", "caseNumber"),
+    )
+    latest_enf_d = latest_cur_enf_d if latest_cur_enf_d != "-" else latest_hist_enf_d
+    latest_lim_d = latest_cur_lim_d if latest_cur_lim_d != "-" else latest_hist_lim_d
+    latest_dis_d = latest_cur_dis_d if latest_cur_dis_d != "-" else latest_hist_dis_d
+
+    oper_st = _oper_status(info.get("operStatus") or info.get("openStatus") or g4.get("operStatus"))
+    current_risk_flags: List[str] = []
+    historical_risk_flags: List[str] = []
     if str(tags.get("isAnomaly")) in ("1", "True", "true"):
-        risk_flags.append("经营异常")
-    if isinstance(lit_profile, dict):
-        for k, label in (
-            ("dishonestCount", "失信被执行人"),
-            ("sxCount", "失信被执行人"),
-            ("limitHighCount", "限制高消费"),
-            ("xgCount", "限制高消费"),
-            ("executedCount", "被执行人"),
-            ("bzxrCount", "被执行人"),
-        ):
-            v = lit_profile.get(k)
-            try:
-                if v is not None and int(v) > 0 and label not in risk_flags:
-                    risk_flags.append(f"{label}({int(v)})")
-            except (ValueError, TypeError):
-                pass
+        current_risk_flags.append("当前经营异常")
+    if any(k in oper_st for k in ("注销", "吊销", "撤销", "清算", "停业")):
+        current_risk_flags.append(f"当前非正常存续({oper_st})")
+
+    if cur_dis > 0:
+        current_risk_flags.append(f"近12月失信({cur_dis}，最新{latest_cur_dis_d})" if latest_cur_dis_d != "-" else f"近12月失信({cur_dis})")
+    if cur_lim > 0:
+        current_risk_flags.append(f"近12月限高({cur_lim}，最新{latest_cur_lim_d})" if latest_cur_lim_d != "-" else f"近12月限高({cur_lim})")
+    if cur_enf > 0:
+        current_risk_flags.append(f"近12月被执行({cur_enf}，最新{latest_cur_enf_d})" if latest_cur_enf_d != "-" else f"近12月被执行({cur_enf})")
+
+    if hist_dis > 0:
+        historical_risk_flags.append(f"历史失信({hist_dis}，最新{latest_hist_dis_d})" if latest_hist_dis_d != "-" else f"历史失信({hist_dis})")
+    if hist_lim > 0:
+        historical_risk_flags.append(f"历史限高({hist_lim}，最新{latest_hist_lim_d})" if latest_hist_lim_d != "-" else f"历史限高({hist_lim})")
+    if hist_enf > 0:
+        historical_risk_flags.append(f"历史被执行({hist_enf}，最新{latest_hist_enf_d})" if latest_hist_enf_d != "-" else f"历史被执行({hist_enf})")
+
+    risk_flags: List[str] = [*current_risk_flags, *historical_risk_flags]
+    litigation_stats = {
+        "dishonest_total": dishonest_cnt,
+        "limited_total": limited_cnt,
+        "enforcement_total": enforcement_cnt,
+        "judgment_total": judgment_cnt,
+        "kaiting_total": kaiting_cnt,
+        "lian_total": lian_cnt,
+        "current_dishonest": cur_dis,
+        "historical_dishonest": hist_dis,
+        "current_limited": cur_lim,
+        "historical_limited": hist_lim,
+        "current_enforcement": cur_enf,
+        "historical_enforcement": hist_enf,
+        "current_judgment": cur_jd,
+        "historical_judgment": hist_jd,
+        "current_kaiting": cur_kt,
+        "historical_kaiting": hist_kt,
+        "latest_enforcement_date": latest_enf_d,
+        "latest_limited_date": latest_lim_d,
+        "latest_dishonest_date": latest_dis_d,
+        "latest_enforcement": latest_ef,
+    }
 
     phones = _norm_contact_text(info.get("phoneNumber") or info.get("contactPhone") or info.get("phone"))
     emails = _norm_contact_text(info.get("email") or info.get("emailAddress"))
@@ -604,7 +744,10 @@ def _normalize_single_entity(
         "risk_score": risk_score,
         "risk_level_upstream": risk_level_upstream or "-",
         "risk_flags": risk_flags,
-        "probed": bool(info or holders or executives or sc or (not _is_err(lit_r))),
+        "current_risk_flags": current_risk_flags,
+        "historical_risk_flags": historical_risk_flags,
+        "litigation_stats": litigation_stats,
+        "probed": bool(info or holders or executives or sc or (not _is_err(lit_res))),
     }
 
 

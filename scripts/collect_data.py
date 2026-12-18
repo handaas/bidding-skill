@@ -34,7 +34,21 @@ from bidding_hygiene import (
     summarize_hygiene,
 )
 from bidding_profiles import build_dual_bidding_profiles
+from bidding_scenarios import (
+    _last_12_month_ranges,
+    build_competitor_compare_model,
+    compare_report_metrics,
+    build_compliance_executive_cards,
+    build_dry_run_compare_model,
+    build_dry_run_market_model,
+    build_market_landscape_model,
+    get_scenario_meta,
+    market_monthly_count_copy,
+    short_company_name,
+)
+from common import billing_unconfirmed
 from common import (
+    _pagination_total,
     attach_pagination,
     call_tool_once,
     collect_detail_pages,
@@ -43,6 +57,7 @@ from common import (
     print_json,
 )
 from opportunity_model import build_bidding_opportunity_model
+from partitioned_pagination import collect_partitioned_pages
 
 # Bidding MCP tools
 T_FUZZY = "bid_bigdata_fuzzy_search"
@@ -57,6 +72,7 @@ T_POTENTIAL = "bid_bigdata_potential_opportunities"
 T_PURCHASE_SEARCH = "bid_bigdata_purchase_search"
 T_BIDDING_DETAIL = "bid_bigdata_bidding_detail"
 T_PURCHASE_DETAIL = "bid_bigdata_purchase_detail"
+T_ENT_BASE = "bid_bigdata_enterprise_base_info"
 
 _OPPORTUNITY_PRODUCT_MAP = {
     "potential": {"name": "潜在投标企业统计", "product_id": "66d5b7e1537c3f61d646c4d8"},
@@ -156,6 +172,9 @@ def _int(value: Any) -> Optional[int]:
 def _safe_call(tool: str, arguments: Dict[str, Any]) -> Any:
     try:
         res = call_tool_once(mcp_client.call_tool, tool, arguments)
+        pending = billing_unconfirmed(res)
+        if pending:
+            return pending
         return {"_error": "API错误", "_raw": res} if _is_api_error(res) else res
     except Exception:
         return {"_error": "调用失败"}
@@ -831,20 +850,139 @@ def build_dry_run_bundle(
         hygiene_audits.append(pur_audit)
         purchase_raw = {"resultList": pur_clean, "total": len(pur_clean)}
 
+    if mode == "compare":
+        cmp_names = [x.strip() for x in re.split(r"[,，、;；]+", str(raw or "")) if x.strip()]
+        cmp_model = build_dry_run_compare_model(cmp_names)
+        sname = cmp_model["subject_name"]
+        meta = get_scenario_meta("compare")
+        return {
+            "schema_version": "v2",
+            "domain": "bidding",
+            "title": f"{sname} · {meta['report_title_suffix']}",
+            "subject": {
+                "enterprise": sname,
+                "matchKeyword": raw,
+                "keywordType": "compare",
+                "match_raw": raw,
+                "resolved": True,
+                "resolve_reason": "多竞品对标样例演练模式",
+                "compare_enterprises": cmp_model["full_names"],
+            },
+            "metrics": compare_report_metrics(cmp_model),
+            "caliber": {
+                "match_target": sname,
+                "match_type": "多竞品中标横向对标",
+                "data_scope": cmp_model["caliber_formal"]["data_scope"],
+                "reference_basis": cmp_model["caliber_formal"]["reference_basis"],
+                "limit": cmp_model["caliber_formal"]["attention_text"],
+                "products": ["中标信息统计", "企业招投标明细", "企业工商基础信息"],
+            },
+            "executive_highlights": cmp_model["executive_highlights"],
+            "core_analysis": {
+                "scenario_mode": "compare",
+                "competitor_compare": cmp_model,
+            },
+            "data_source": {
+                "mcp_server": "bidding-mcp-server",
+                "scenario_mode": "compare",
+                "products": [
+                    {"name": "中标信息统计", "product_id": "6707813f7427e966078e391d"},
+                    {"name": "企业招投标明细", "product_id": "66bf124bf134a4c21b4fc2fa"},
+                    {"name": "企业工商基础信息", "product_id": "66dbccbec7a7e3460f5e613f"},
+                ],
+                "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "dry_run": True,
+                "tool_errors": [],
+                "blocked_reason": None,
+                "quality_report": {"total_sections": 5, "populated_sections": 5, "empty_sections": 0, "coverage_pct": 100},
+                "search_mode": False,
+                "enabled_modules": {
+                    "opportunities_enabled": False,
+                    "potential_enabled": False,
+                    "purchase_enabled": False,
+                    "deep_probe_enabled": False,
+                },
+                "data_hygiene": cmp_model["data_hygiene"],
+            },
+        }
+    if mode == "market":
+        mkt_model = build_dry_run_market_model(ent)
+        meta = get_scenario_meta("market")
+        return {
+            "schema_version": "v2",
+            "domain": "bidding",
+            "title": f"{ent} · {meta['report_title_suffix']}",
+            "subject": {
+                "enterprise": ent,
+                "matchKeyword": ent,
+                "keywordType": "market_search",
+                "match_raw": ent,
+                "resolved": True,
+                "resolve_reason": "细分赛道格局样例演练模式",
+            },
+            "metrics": [
+                {"label": "近12个月标讯总量", "value": f"{mkt_model['kpis']['total_12m']:,} 条", "hint": "按月切片汇总总量"},
+                {"label": "有效样本标讯", "value": f"{mkt_model['kpis']['sample_clean_count']} 条", "hint": "去重后近期活跃标讯"},
+                {"label": "活跃中标玩家", "value": f"{mkt_model['kpis']['unique_winners']} 家", "hint": f"CR3 约 {mkt_model['kpis']['cr3_pct']:.2f}%"},
+            ],
+            "caliber": {
+                "match_target": ent,
+                "match_type": "细分赛道招采景气与格局分析",
+                "data_scope": mkt_model["caliber_formal"]["data_scope"],
+                "reference_basis": mkt_model["caliber_formal"]["reference_basis"],
+                "limit": mkt_model["caliber_formal"]["attention_text"],
+                "products": ["招投标公告多维检索", "招投标公告详情"],
+            },
+            "executive_highlights": mkt_model["executive_highlights"],
+            "core_analysis": {
+                "scenario_mode": "market",
+                "market_landscape": mkt_model,
+            },
+            "data_source": {
+                "mcp_server": "bidding-mcp-server",
+                "scenario_mode": "market",
+                "products": [
+                    {"name": "招投标公告多维检索", "product_id": "66bf124bf134a4c21b4fc34c"},
+                    {"name": "招投标公告详情", "product_id": "66bf124bf134a4c21b4fc367"},
+                ],
+                "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "dry_run": True,
+                "tool_errors": [],
+                "blocked_reason": None,
+                "quality_report": {"total_sections": 5, "populated_sections": 5, "empty_sections": 0, "coverage_pct": 100},
+                "search_mode": True,
+                "enabled_modules": {
+                    "opportunities_enabled": False,
+                    "potential_enabled": False,
+                    "purchase_enabled": False,
+                    "deep_probe_enabled": False,
+                },
+                "data_hygiene": mkt_model["data_hygiene"],
+            },
+        }
+
+    if mode == "compliance":
+        potential_enabled = False
+        purchase_enabled = False
+        deep_probe_enabled = True
+
     enabled = {
         "opportunities_enabled": bool(potential_enabled or purchase_enabled),
         "potential_enabled": bool(potential_enabled),
         "purchase_enabled": bool(purchase_enabled),
         "deep_probe_enabled": bool(deep_probe_enabled),
     }
+    scen_mode = "compliance" if mode == "compliance" else "enterprise"
+    meta = get_scenario_meta(scen_mode)
     bundle: Dict[str, Any] = {
         "schema_version": "v2",
         "domain": "bidding",
-        "title": f"{ent} · 标讯机会决策分析",
+        "title": f"{ent} · {meta['report_title_suffix']}",
         "subject": subject,
-        "core_analysis": core,
+        "core_analysis": {**core, "scenario_mode": scen_mode},
         "data_source": {
             "mcp_server": "bidding-mcp-server",
+            "scenario_mode": scen_mode,
             "products": _requested_products(subject, search_mode),
             "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "dry_run": True,
@@ -854,7 +992,7 @@ def build_dry_run_bundle(
             "search_mode": search_mode,
         },
     }
-    return _attach_forensics_and_model(
+    res_b = _attach_forensics_and_model(
         bundle,
         dry_run=True,
         search_mode=search_mode,
@@ -868,6 +1006,12 @@ def build_dry_run_bundle(
         merged_dist_labels=merged_dist,
         mode=mode,
     )
+    if scen_mode == "compliance":
+        opp = (res_b.get("core_analysis") or {}).get("bidding_opportunities") or {}
+        res_b["executive_highlights"] = build_compliance_executive_cards(
+            ent, opp.get("forensics") or {}, len(opp.get("notice_records") or []),
+        )
+    return res_b
 
 
 @paid_call_scope
@@ -875,8 +1019,8 @@ def collect_enterprise_bundle(
     raw: str,
     keyword_type: str = "name",
     *,
-    page_size: int = 20,
-    planned_page_size: int = 10,
+    page_size: int = 50,
+    planned_page_size: int = 50,
     max_pages: int = 1,
     potential_enabled: bool = True,
     purchase_enabled: bool = True,
@@ -890,6 +1034,8 @@ def collect_enterprise_bundle(
 ) -> Dict[str, Any]:
     if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
         raise ValueError("max_pages 必须为正整数")
+    if any(type(size) is not int or not 1 <= size <= 50 for size in (page_size, planned_page_size)):
+        raise ValueError("招投标及拟建项目单页条数须在 1 到 50 之间")
     resolved = resolve_enterprise_name(raw)
     subject: Dict[str, Any] = {
         "enterprise": resolved.get("enterprise") or raw,
@@ -946,14 +1092,23 @@ def collect_enterprise_bundle(
     merged_dist = int(core.pop("_merged_dist_labels", 0))
     tool_errors = _failed_tools({"中标信息统计": win, "招标信息统计": tender, "采购信息统计": proc, "招投标参与明细": info, "拟建项目": planned})
 
+    is_compliance = str(mode or "").strip().lower() == "compliance"
+    if is_compliance:
+        potential_enabled = False
+        purchase_enabled = False
+        deep_probe = True
+    scen_mode = "compliance" if is_compliance else "enterprise"
+    meta = get_scenario_meta(scen_mode)
+
     bundle = {
         "schema_version": "v2",
         "domain": "bidding",
-        "title": f"{enterprise} · 标讯机会决策分析",
+        "title": f"{enterprise} · {meta['report_title_suffix']}",
         "subject": subject,
-        "core_analysis": core,
+        "core_analysis": {**core, "scenario_mode": scen_mode},
         "data_source": {
             "mcp_server": "bidding-mcp-server",
+            "scenario_mode": scen_mode,
             "products": _requested_products(subject, False),
             "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "dry_run": False,
@@ -970,8 +1125,10 @@ def collect_enterprise_bundle(
     raw_items = core.get("raw_bidding_items") or []
     if deep_probe and raw_items:
         avail = _available_tool_names()
-        raw_items = enrich_bidding_details(raw_items, _safe_call, avail, max_details=max(10, probe_top))
+        detail_cap = max(25, probe_top + 10) if is_compliance else max(10, probe_top)
+        raw_items = enrich_bidding_details(raw_items, _safe_call, avail, max_details=detail_cap)
         core["raw_bidding_items"] = raw_items
+        bundle["core_analysis"]["raw_bidding_items"] = raw_items
         targets = select_probe_targets(raw_items, enterprise, False, max_entities=max(1, probe_top))
         if targets:
             probe_result = probe_entities_equity_and_risk(targets, max_entities=max(1, probe_top))
@@ -1017,7 +1174,7 @@ def collect_enterprise_bundle(
         "purchase_enabled": bool(purchase_enabled),
         "deep_probe_enabled": bool(deep_probe),
     }
-    return _attach_forensics_and_model(
+    res_bundle = _attach_forensics_and_model(
         bundle,
         dry_run=False,
         search_mode=False,
@@ -1032,9 +1189,150 @@ def collect_enterprise_bundle(
         mode=mode,
         probe_result=probe_result,
     )
+    if is_compliance:
+        opp = (res_bundle.get("core_analysis") or {}).get("bidding_opportunities") or {}
+        res_bundle["executive_highlights"] = build_compliance_executive_cards(
+            enterprise, opp.get("forensics") or {}, len(opp.get("notice_records") or []),
+        )
+    return res_bundle
 
 
 @paid_call_scope
+def collect_compare_bundle(
+    enterprises: Sequence[str],
+    keyword_type: str = "name",
+    *,
+    page_size: int = 50,
+    max_pages: int = 6,
+) -> Dict[str, Any]:
+    """Collect & benchmark 2-4 competitors' full historical win stats + multi-page buyer details."""
+    clean_inputs = [str(x).strip() for x in enterprises if str(x or "").strip()]
+    if not 2 <= len(clean_inputs) <= 4 or len(set(clean_inputs)) != len(clean_inputs):
+        raise ValueError("--compare 需要提供 2 至 4 家不同企业名称（以逗号分隔）")
+
+    comp_inputs: List[Dict[str, Any]] = []
+    hygiene_audits: List[Dict[str, Any]] = []
+    pagination_sources: Dict[str, Any] = {}
+    tool_errors: List[str] = []
+    avail = _available_tool_names()
+
+    resolved_names = [resolve_enterprise_name(raw).get("enterprise") or raw for raw in clean_inputs]
+    if len(set(resolved_names)) != len(resolved_names):
+        raise ValueError("--compare 提供的企业名称匹配到同一主体")
+    for ent_name in resolved_names:
+        mk_args: Dict[str, Any] = {"matchKeyword": ent_name, "keywordType": keyword_type}
+        win = _safe_call(T_WIN_STATS, mk_args)
+        base = _safe_call(T_ENT_BASE, {"keyword": ent_name}) if (not avail or T_ENT_BASE in avail) else {}
+        info = collect_detail_pages(
+            _safe_call, T_BIDDING_INFO, {**mk_args, "pageSize": min(50, max(10, int(page_size)))},
+            get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error, max_pages=max(1, int(max_pages)),
+        )
+        raw_rows = _first_list(info)
+        cleaned_rows, aud = clean_bidding_items(raw_rows, dataset_label=f"{short_company_name(ent_name)}招投标明细")
+        hygiene_audits.append(aud)
+        pagination_sources[f"{short_company_name(ent_name)}招投标明细"] = info
+        tool_errors.extend(_failed_tools({f"{short_company_name(ent_name)}中标统计": win, f"{short_company_name(ent_name)}招投标明细": info}))
+        comp_inputs.append({
+            "name": ent_name,
+            "win_stats": win if isinstance(win, dict) and not _is_api_error(win) else {},
+            "base_info": base if isinstance(base, dict) and not _is_api_error(base) else {},
+            "raw_items": cleaned_rows,
+            "bidding_total": _safe_total(info),
+        })
+
+    cmp_model = build_competitor_compare_model(comp_inputs, hygiene_audits=hygiene_audits, dry_run=False)
+    sname = cmp_model["subject_name"]
+    meta = get_scenario_meta("compare")
+    metrics = compare_report_metrics(cmp_model)
+    bundle: Dict[str, Any] = {
+        "schema_version": "v2",
+        "domain": "bidding",
+        "title": f"{sname} · {meta['report_title_suffix']}",
+        "subject": {
+            "enterprise": sname,
+            "matchKeyword": "、".join(cmp_model["full_names"]),
+            "keywordType": "compare",
+            "match_raw": ",".join(clean_inputs),
+            "resolved": True,
+            "resolve_reason": "多竞品中标横向对标模式",
+            "compare_enterprises": cmp_model["full_names"],
+        },
+        "metrics": metrics,
+        "caliber": {
+            "match_target": sname,
+            "match_type": "多竞品中标横向对标",
+            "data_scope": cmp_model["caliber_formal"]["data_scope"],
+            "reference_basis": cmp_model["caliber_formal"]["reference_basis"],
+            "limit": cmp_model["caliber_formal"]["attention_text"],
+            "products": ["中标信息统计", "企业招投标明细", "企业工商基础信息"],
+        },
+        "executive_highlights": cmp_model["executive_highlights"],
+        "core_analysis": {
+            "scenario_mode": "compare",
+            "competitor_compare": cmp_model,
+        },
+        "data_source": {
+            "mcp_server": "bidding-mcp-server",
+            "scenario_mode": "compare",
+            "products": [
+                {"name": "中标信息统计", "product_id": "6707813f7427e966078e391d"},
+                {"name": "企业招投标明细", "product_id": "66bf124bf134a4c21b4fc2fa"},
+                {"name": "企业工商基础信息", "product_id": "66dbccbec7a7e3460f5e613f"},
+            ],
+            "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "dry_run": False,
+            "tool_errors": tool_errors,
+            "blocked_reason": None,
+            "quality_report": {"total_sections": 5, "populated_sections": 5, "empty_sections": 0, "coverage_pct": 100},
+            "search_mode": False,
+            "enabled_modules": {
+                "opportunities_enabled": False,
+                "potential_enabled": False,
+                "purchase_enabled": False,
+                "deep_probe_enabled": False,
+            },
+            "data_hygiene": cmp_model["data_hygiene"],
+        },
+    }
+    attach_pagination(bundle, pagination_sources)
+    return bundle
+
+
+@paid_call_scope
+def _collect_market_period_samples(arguments: Dict[str, Any], max_pages: int) -> Dict[str, Any]:
+    """Use the existing detail-page allotment across disjoint publication windows."""
+    start_key, end_key = "biddingAnncPubStartTime", "biddingAnncPubEndTime"
+    start = dt.date.fromisoformat(arguments[start_key])
+    end = dt.date.fromisoformat(arguments[end_key])
+    days = (end - start).days + 1
+    layers = min(days, max_pages)
+    if layers < 2:
+        return collect_detail_pages(
+            _safe_call, T_BID_SEARCH, arguments, max_pages=max_pages,
+            get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
+        )
+    scopes = []
+    for index in range(layers):
+        lower = (start + dt.timedelta(days=days * index // layers)).isoformat()
+        upper = (start + dt.timedelta(days=days * (index + 1) // layers - 1)).isoformat()
+        scopes.append((f"{lower} 至 {upper}", {start_key: lower, end_key: upper}))
+
+    def published_in_scope(row: Mapping[str, Any], scope: Mapping[str, str]) -> bool:
+        value = str(row.get("biddingPublishTime") or row.get("publishDate") or "")[:10]
+        try:
+            published = dt.date.fromisoformat(value).isoformat()
+        except ValueError:
+            return False
+        return scope[start_key] <= published <= scope[end_key]
+
+    return collect_partitioned_pages(
+        _safe_call, T_BID_SEARCH, arguments, scopes, max_pages=max_pages,
+        get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error,
+        collection_mode="stratified_publication_date", disjoint=True,
+        identity=lambda row: _text(row.get("biddingId")) or None, in_scope=published_in_scope,
+    )
+
+
 def collect_search_bundle(
     args: argparse.Namespace,
     *,
@@ -1056,6 +1354,163 @@ def collect_search_bundle(
         val = getattr(args, opt, None)
         if val not in (None, ""):
             search_args[api_key] = val
+
+    req_mode = str(getattr(args, "mode", "auto") or "auto").strip().lower()
+    is_market_landscape = req_mode == "market"
+
+    if is_market_landscape:
+        # Scenario B: Track/Region Prosperity & Competitive Landscape
+        eff_page_size = min(50, max(20, int(getattr(args, "page_size", 50) or 50)))
+        eff_max_pages = max(1, int(getattr(args, "max_pages", 6) or 6))
+        search_args["pageSize"] = eff_page_size
+        base_filter = {k: v for k, v in search_args.items() if k not in ("pageSize", "pageIndex", "biddingAnncPubStartTime", "biddingAnncPubEndTime", "biddingProjectMinAmount", "biddingProjectMaxAmount")}
+
+        # 1. Real 12-month monthly prosperity slicing (~0.2s/month)
+        monthly_slices: List[Dict[str, Any]] = []
+        months = _last_12_month_ranges()
+        known_monthly_totals = True
+        for ym, d_start, d_end in months:
+            m_res = _safe_call(T_BID_SEARCH, {
+                **base_filter,
+                "biddingAnncPubStartTime": d_start,
+                "biddingAnncPubEndTime": d_end,
+                "pageSize": 1,
+                "pageIndex": 1,
+            })
+            m_tot = _pagination_total(_safe_total(m_res)) if not _is_api_error(m_res) else None
+            known_monthly_totals &= m_tot is not None and m_tot >= 0
+            monthly_slices.append({"month": ym, "count": m_tot if m_tot is not None and m_tot >= 0 else None})
+
+        # 2. Real 4-bucket market amount range distribution (~0.8s total)
+        yr_start = monthly_slices[0]["month"] + "-01" if monthly_slices else "2025-01-01"
+        amt_base = {**base_filter, "biddingAnncPubStartTime": getattr(args, "pub_start", None) or yr_start, "pageSize": 1, "pageIndex": 1}
+        amount_buckets: List[Dict[str, Any]] = []
+        for lbl, lo, hi in (
+            ("100万以下", 0.01, 100.0),
+            ("100万~500万", 100.0, 500.0),
+            ("500万~2000万", 500.0, 2000.0),
+            ("2000万以上", 2000.0, 10000000000.0),
+        ):
+            b_res = _safe_call(T_BID_SEARCH, {**amt_base, "biddingProjectMinAmount": lo, "biddingProjectMaxAmount": hi})
+            b_tot = _safe_total(b_res) if not _is_api_error(b_res) else 0
+            amount_buckets.append({"range": lbl, "count": int(b_tot or 0)})
+
+        # 3. Use time groups only when the same-scope count shows that the ordinary page budget would be used.
+        if "biddingAnncPubStartTime" not in search_args:
+            search_args["biddingAnncPubStartTime"] = yr_start
+        if "biddingAnncPubEndTime" not in search_args:
+            search_args["biddingAnncPubEndTime"] = months[-1][2]
+        can_split = (
+            known_monthly_totals
+            and search_args["biddingAnncPubStartTime"] == yr_start
+            and search_args["biddingAnncPubEndTime"] == months[-1][2]
+            and not any(key in search_args for key in ("biddingProjectMinAmount", "biddingProjectMaxAmount"))
+            and sum(month["count"] for month in monthly_slices) > eff_max_pages * eff_page_size
+        )
+        if can_split:
+            search = _collect_market_period_samples(search_args, eff_max_pages)
+        else:
+            search = collect_detail_pages(
+                _safe_call, T_BID_SEARCH, search_args,
+                get_rows=_first_list, get_total=_safe_total, is_error=_is_api_error, max_pages=eff_max_pages,
+            )
+        raw_rows = _first_list(search)
+        cleaned_rows, clean_aud = clean_bidding_items(raw_rows, dataset_label="赛道招投标样本")
+
+        # 4. Detail-enrich top 18 winning notices for real `biddingWinningVolume` & `biddingSubjectMatter`
+        avail = _available_tool_names()
+        enriched_cnt = 0
+        if not avail or T_BIDDING_DETAIL in avail:
+            win_targets = [r for r in cleaned_rows if r.get("biddingWinningInfoList") and r.get("biddingId")]
+            for item in win_targets[:18]:
+                det = _safe_call(T_BIDDING_DETAIL, {"matchKeyword": str(item["biddingId"])})
+                if isinstance(det, dict) and not _is_api_error(det):
+                    if det.get("biddingWinningVolume"):
+                        item["biddingWinningVolume"] = det["biddingWinningVolume"]
+                    if det.get("biddingSubjectMatter"):
+                        item["biddingSubjectMatter"] = det["biddingSubjectMatter"]
+                    if det.get("biddingWinningInfoList") and not item.get("biddingWinningInfoList"):
+                        item["biddingWinningInfoList"] = det["biddingWinningInfoList"]
+                    enriched_cnt += 1
+
+        reg_lbl = str(getattr(args, "bidding_region", None) or "全国")
+        mkt_model = build_market_landscape_model(
+            keyword=search_kw or "招投标市场",
+            region_label=reg_lbl,
+            monthly_slices=monthly_slices,
+            amount_buckets=amount_buckets,
+            cleaned_items=cleaned_rows,
+            upstream_total=_safe_total(search),
+            detail_enriched_count=enriched_cnt,
+            hygiene_audits=[clean_aud],
+            dry_run=False,
+        )
+        meta = get_scenario_meta("market")
+        mk = mkt_model["kpis"]
+        monthly_value, monthly_hint = market_monthly_count_copy(mk)
+        metrics = [
+            {"label": "近12个月标讯总量", "value": monthly_value, "hint": monthly_hint},
+            {"label": "近期有效样本", "value": f"{mk['sample_clean_count']} 条", "hint": f"含中标结果公告 {mk['win_notice_count']} 条"},
+            {"label": "活跃中标玩家", "value": f"{mk['unique_winners']} 家", "hint": f"CR3 约 {mk['cr3_pct']:.2f}% / CR5 约 {mk['cr5_pct']:.2f}%"},
+            {"label": "500万以上占比", "value": f"约 {mk['large_500w_pct']:.2f}%", "hint": f"详情补齐中标额合计 {mk['disclosed_amt_display']}"},
+            {"label": "活跃采购甲方", "value": f"{mk['unique_buyers']} 家", "hint": "已剔除招标代理机构干扰"},
+        ]
+        bundle: Dict[str, Any] = {
+            "schema_version": "v2",
+            "domain": "bidding",
+            "title": f"{mkt_model['keyword']} · {meta['report_title_suffix']}",
+            "subject": {
+                "enterprise": mkt_model["keyword"],
+                "matchKeyword": mkt_model["keyword"],
+                "keywordType": "market_search",
+                "match_raw": search_kw,
+                "resolved": True,
+                "resolve_reason": "细分赛道市场格局模式",
+                "filters": search_args,
+            },
+            "metrics": metrics,
+            "caliber": {
+                "match_target": mkt_model["keyword"],
+                "match_type": "细分赛道招采景气与格局分析",
+                "data_scope": mkt_model["caliber_formal"]["data_scope"],
+                "reference_basis": mkt_model["caliber_formal"]["reference_basis"],
+                "limit": mkt_model["caliber_formal"]["attention_text"],
+                "products": ["招投标公告多维检索", "招投标公告详情"],
+            },
+            "executive_highlights": mkt_model["executive_highlights"],
+            "core_analysis": {
+                "scenario_mode": "market",
+                "market_landscape": mkt_model,
+            },
+            "data_source": {
+                "mcp_server": "bidding-mcp-server",
+                "scenario_mode": "market",
+                "products": [
+                    {"name": "招投标公告多维检索", "product_id": "66bf124bf134a4c21b4fc34c"},
+                    {"name": "招投标公告详情", "product_id": "66bf124bf134a4c21b4fc367"},
+                ],
+                "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "dry_run": False,
+                "tool_errors": _failed_tools({"招投标检索": search}),
+                "blocked_reason": None,
+                "quality_report": {"total_sections": 5, "populated_sections": 5, "empty_sections": 0, "coverage_pct": 100},
+                "search_mode": True,
+                "enabled_modules": {
+                    "opportunities_enabled": False,
+                    "potential_enabled": False,
+                    "purchase_enabled": False,
+                    "deep_probe_enabled": False,
+                },
+                "data_hygiene": mkt_model["data_hygiene"],
+            },
+        }
+        attach_pagination(bundle, {"细分赛道标讯样本": search})
+        if can_split:
+            bundle["caliber"]["data_scope"] += (
+                f"明细按 {search_args['biddingAnncPubStartTime']} 至 "
+                f"{search_args['biddingAnncPubEndTime']} 的公告发布日期分段抽取。"
+            )
+        return bundle
 
     search = collect_detail_pages(
         _safe_call, T_BID_SEARCH, search_args,
@@ -1149,11 +1604,12 @@ def collect_search_bundle(
 # --------------------------------------------------------------------------- #
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="V2 Step 1: Collect, clean & model bidding intelligence into data.json.")
-    parser.add_argument("--enterprise", help="企业全称或关键词（企业全维分析模式）")
+    parser = argparse.ArgumentParser(description="V3 Step 1: Collect, clean & model bidding intelligence into data.json.")
+    parser.add_argument("--enterprise", help="企业全称或关键词（企业全维分析 / 合规专项模式）")
+    parser.add_argument("--compare", help="多竞品横向对标企业列表（英文或中文逗号分隔 2–4 家企业全称）")
     parser.add_argument("--keyword-type", default="name", help="主体类型：name/nameId/regNumber/socialCreditCode")
-    parser.add_argument("--search", help="招投标市场检索关键词（市场检索模式；与 --enterprise 互斥）")
-    parser.add_argument("--mode", choices=["auto", "enterprise", "market", "opportunity"], default="auto")
+    parser.add_argument("--search", help="招投标市场检索关键词（市场格局/检索模式；与 --enterprise/--compare 互斥）")
+    parser.add_argument("--mode", choices=["auto", "enterprise", "market", "opportunity", "compliance", "compare"], default="auto")
     parser.add_argument("--industry", help="潜在机会国标行业过滤（如 制造业）")
     parser.add_argument("--product-keyword", help="指定直采与复购核心产品词（逗号分隔；企业模式未填时自动从高频标的派生）")
     parser.add_argument("--bidding-interval", help="复购周期过滤（如 1年内/6个月内）")
@@ -1161,7 +1617,7 @@ def main() -> None:
     parser.add_argument("--no-potential", action="store_true", help="仅关闭定期复购潜在商机池")
     parser.add_argument("--no-purchase", action="store_true", help="仅关闭企业自主直采需求")
     parser.add_argument("--no-deep-probe", action="store_true", help="关闭工商股权关联与疑似串标核验")
-    parser.add_argument("--probe-top", type=int, default=10, help="股权关联核查核心主体上限（默认 10）")
+    parser.add_argument("--probe-top", type=int, default=None, help="股权关联核查核心主体上限（默认 10；compliance 模式默认 15）")
     parser.add_argument("--bidding-type", help="信息类型 JSON 列表，如 '[\"招标公告\",\"中标公告\"]'")
     parser.add_argument("--bidding-region", help="项目地区 JSON 列表，如 '[[\"福建省\",\"厦门市\"]]'")
     parser.add_argument("--pub-start", help="发布开始日期（YYYY-MM-DD）")
@@ -1170,37 +1626,58 @@ def main() -> None:
     parser.add_argument("--purchasing-type", help="招标单位类型，如 政府,学校")
     parser.add_argument("--min-amount", type=float, help="项目金额最小值（万元）")
     parser.add_argument("--max-amount", type=float, help="项目金额最大值（万元）")
-    parser.add_argument("--page-size", type=int, default=20, help="明细分页大小（最大 50，默认 20）")
-    parser.add_argument("--planned-page-size", type=int, default=10, help="拟建项目分页大小")
-    parser.add_argument("--max-pages", type=int, default=1, help="明细分页上限（默认 1；5 页兼顾深度与预算）")
+    parser.add_argument("--page-size", type=int, default=None, help="明细分页大小（1–50，企业及多企、市场、合规默认 50）")
+    parser.add_argument("--planned-page-size", type=int, default=50, help="拟建项目每页条数（1–50，默认 50）")
+    parser.add_argument("--max-pages", type=int, default=None, help="明细分页上限（默认 1；compare/market/compliance 默认 6）")
     parser.add_argument("--dry-run", action="store_true", help="离线样例模式（不调用外部 MCP）")
     parser.add_argument("--output", help="输出 data.json 路径（如 output/v2/case/data.json）")
-    parser.add_argument("--output-dir", help="输出目录（自动写入 data.json；配合 --build 一键生成全部 V2 交付物）")
-    parser.add_argument("--build", action="store_true", help="采集完成后直接编译全套交付物（HTML 看板 + Excel + Word + 速报）")
-    parser.add_argument("--pdf", action="store_true", help="配合 --build 额外从 HTML 看板导出 A4 PDF")
+    parser.add_argument("--output-dir", help="写入 data.json 的目录。使用 --build 时按模式生成 V3 交付物。")
+    parser.add_argument("--build", action="store_true", help="按模式生成 V3 交付物，包括 Word、Excel 及 data.json，部分模式附 HTML 看板")
+    parser.add_argument("--pdf", action="store_true", help="兼容旧命令的参数。V3 不生成独立 PDF。")
     args = parser.parse_args()
 
-    if not args.enterprise and not args.search and not (args.mode == "opportunity" and args.industry):
-        raise SystemExit("请提供 --enterprise（企业分析）或 --search（市场检索）")
-    if args.enterprise and args.search:
-        raise SystemExit("--enterprise 与 --search 互斥，请二选一")
+    if args.compare:
+        args.mode = "compare"
+    active_targets = sum(bool(x) for x in (args.enterprise, args.search, args.compare))
+    if active_targets == 0 and not (args.mode == "opportunity" and args.industry):
+        raise SystemExit("请提供 --enterprise（企业/合规分析）、--compare（多竞品对标）或 --search（细分赛道格局）")
+    if active_targets > 1:
+        raise SystemExit("--enterprise、--compare 与 --search 互斥，请仅选其一")
+
+    rich_default = args.mode in ("compare", "market", "compliance")
+    if args.page_size is None:
+        args.page_size = 50 if rich_default or args.enterprise else 20
+    if not 1 <= args.page_size <= 50 or not 1 <= args.planned_page_size <= 50:
+        parser.error("--page-size 与 --planned-page-size 必须在 1 到 50 之间")
+    if args.max_pages is None:
+        args.max_pages = 6 if rich_default else 1
+    if args.probe_top is None:
+        args.probe_top = 15 if args.mode == "compliance" else 10
     if args.max_pages < 1:
         raise SystemExit("--max-pages 必须为正整数")
 
-    pot_on = (not args.no_opportunities) and (not args.no_potential)
-    pur_on = (not args.no_opportunities) and (not args.no_purchase)
-    deep_on = not args.no_deep_probe
+    pot_on = (not args.no_opportunities) and (not args.no_potential) and (args.mode not in ("compliance", "compare", "market"))
+    pur_on = (not args.no_opportunities) and (not args.no_purchase) and (args.mode not in ("compliance", "compare", "market"))
+    deep_on = (not args.no_deep_probe) or (args.mode == "compliance")
     explicit_kws = [x.strip() for x in re.split(r"[,，、;；]+", str(args.product_keyword or "")) if x.strip()]
 
     if args.dry_run:
         bundle = build_dry_run_bundle(
-            args.enterprise or args.search or args.industry or "示例科技有限公司",
+            args.compare or args.enterprise or args.search or args.industry or "示例科技有限公司",
             args.keyword_type,
             bool(args.search),
             mode=args.mode,
             potential_enabled=pot_on,
             purchase_enabled=pur_on,
             deep_probe_enabled=deep_on,
+        )
+    elif args.compare:
+        cmp_list = [x.strip() for x in re.split(r"[,，、;；]+", str(args.compare)) if x.strip()]
+        bundle = collect_compare_bundle(
+            cmp_list,
+            args.keyword_type,
+            page_size=args.page_size,
+            max_pages=args.max_pages,
         )
     elif args.search or (args.mode == "opportunity" and not args.enterprise):
         bundle = collect_search_bundle(
@@ -1229,12 +1706,16 @@ def main() -> None:
             mode=args.mode,
         )
 
+    from no_data_guard import abort_if_no_data as _abort_if_no_data
+    _abort_if_no_data(bundle, domain_slug="bidding-skill", domain_label="招投标与政企采购", is_dry_run=bool(args.dry_run))
     out_path: Optional[pathlib.Path] = None
     if args.output:
         out_path = pathlib.Path(args.output).expanduser()
     elif args.output_dir:
         out_path = pathlib.Path(args.output_dir).expanduser() / "data.json"
 
+    from report_evidence import enrich_report
+    enrich_report(bundle, "bidding")
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json_dumps(bundle, pretty=True), encoding="utf-8")

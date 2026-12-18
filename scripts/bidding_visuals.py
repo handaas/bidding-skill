@@ -70,9 +70,9 @@ _SKILL_META_PATTERNS = (
     (re.compile(r"本\s*Skill\s*绝不", re.I), "本报告不"),
     (re.compile(r"，?如需可联动专项\s*Skill", re.I), "，可按需开展专项核查"),
     (re.compile(r"[，,]?\s*建议\s*--max-pages\s*\d+\s*扩样", re.I), "，建议扩大样本覆盖范围"),
-    (re.compile(r"[，,]?\s*建议(?:扩大[^\n，。；]{0,10}至)?\s*--max-pages\s*\d+", re.I), "，建议扩大分页采样范围"),
+    (re.compile(r"[，,]?\s*建议(?:扩大[^\n，。；]{0,10}至)?\s*--max-pages\s*\d+", re.I), "，建议按需补充核验"),
     (re.compile(r"[（(]--max-pages\s*\d+[）)]", re.I), ""),
-    (re.compile(r"(?:可提高|请使用|可通过)\s*--max-pages(?:\s*\d+|\s*参数)?(?:\s*或更高预算)?(?:\s*扩展)?", re.I), "可扩大分页采样范围"),
+    (re.compile(r"(?:可提高|请使用|可通过)\s*--max-pages(?:\s*\d+|\s*参数)?(?:\s*或更高预算)?(?:\s*扩展)?", re.I), "可按需补充核验"),
     (re.compile(r"--max-pages(?:\s*\d+)?", re.I), "分页采样范围"),
     (re.compile(r"（(?:招投标市场关键词检索模式|企业主体全维度分析模式)）"), ""),
 )
@@ -98,13 +98,13 @@ _HL_PATTERN = re.compile(
     r"(?P<tag>【[^】]{2,36}】)"
     r"|(?P<risk>"
     r"(?:拦截|剔除|隔离|移出)\s*\d[\d,]*(?:\.\d+)?\s*(?:条|项|家|处|组)?"
-    r"|(?:已过期(?:\s*\d[\d,]*\s*天)?|已截止|已超过报名截止日|超短间隔|同日重复|0\s*天|不足\s*15\s*天|低可信(?:（[^）]{1,18}）)?|失真周期预测|失真预测|失真|伪高频|自动降级|移出高优商机|移出活跃(?:机会|线索)池|失效线索|同集团关联单位同标|不可直接采信)"
+    r"|(?:已过期(?:\s*\d[\d,]*\s*天)?|已截止|已超过报名截止日|超短间隔|同日重复|0\s*天|不足\s*15\s*天|低可信(?:（[^）]{1,18}）)?|依据不足的周期估计|失真预测|失真|伪高频|自动降级|移出高优商机|移出活跃(?:机会|线索)池|失效线索|同集团关联单位同标|不可直接采信)"
     r"|(?:下降|回落|缩减)\s*\d[\d,]*(?:\.\d+)?%"
     r"|阶段回落|小幅回调"
     r")"
     r"|(?P<up>"
     r"(?:增长|上升|提升)\s*\d[\d,]*(?:\.\d+)?%"
-    r"|明显扩张|温和增长|高可信(?:（[^）]{1,18}）)?|在期有效|前置卡位|立即跟进|优先推进|已核查处理|实质可跟进信号|经排雷可信|竞争壁垒最高|显著交付优势|招中标双向均衡活跃型主体|中标供应主导|对外招标主导型甲方|高频规模化采购甲方|全国/区域领军型高频中标方"
+    r"|明显扩张|温和增长|高可信(?:（[^）]{1,18}）)?|在期有效|跟踪立项进度|立即跟进|优先推进|已核查处理|实质可跟进信号|经核查可用|竞争壁垒最高|显著交付优势|招中标双向均衡活跃型主体|中标供应主导|对外招标主导型甲方|高频规模化采购甲方|全国/区域领军型高频中标方"
     r")"
     r"|(?P<warn>"
     r"中可信(?:（[^）]{1,18}）)?|需人工复核|间隔不均衡|《[^》]{4,24}》第?\d*条?"
@@ -112,7 +112,7 @@ _HL_PATTERN = re.compile(
     r")"
     r"|(?P<kw>「[^」]{1,42}」)"
     r"|(?P<act>"
-    r"合格供应商名录|供应商入库|技术标前置对接|前置对接|技术规格书|二次配套分包|联合体协同|联合体投标|备选二供|降本替代|同客群竞对突破|标准化报价单|人工核实"
+    r"合格供应商名录|供应商入库|技术标前置对接|前置对接|技术规格书|二次配套分包|联合体协同|联合体投标|备选二供|降本替代|同类客户的采购情况|标准化报价单|人工核实"
     r")"
     r"|(?P<num>"
     r"(?:CR\d|P[012](?:/P[012])?|L[34]|Q[1-4])(?:\s*[≈约]\s*\d+(?:\.\d+)?%?)?"
@@ -470,12 +470,16 @@ def render_caliber_bento_html(
     data_scope = str(caliber_formal.get("data_scope") or fallback_scope or "-")
     ref_basis = str(caliber_formal.get("reference_basis") or fallback_ref)
     attn_points = [str(x).strip() for x in (caliber_formal.get("attention_points") or []) if str(x).strip()]
-    if not attn_points and fallback_limit and fallback_limit != "-":
-        attn_points = [
-            seg.strip()
-            for seg in re.split(r"(?:^|\s)\d+\.\s*", str(fallback_limit))
-            if seg.strip()
-        ] or [str(fallback_limit)]
+    if not attn_points:
+        raw_attn_txt = str(caliber_formal.get("attention_text") or "").strip()
+        if not raw_attn_txt and fallback_limit and fallback_limit != "-":
+            raw_attn_txt = str(fallback_limit).strip()
+        if raw_attn_txt and raw_attn_txt != "-":
+            attn_points = [
+                seg.strip()
+                for seg in re.split(r"(?:^|\s|(?<=。))\d+\.\s*", raw_attn_txt)
+                if seg.strip()
+            ] or [raw_attn_txt]
 
     meta_strip = ""
     if match_target or match_type:
@@ -486,10 +490,18 @@ def render_caliber_bento_html(
             meta_bits.append(f"<span><strong>匹配方式：</strong>{_esc(match_type)}</span>")
         meta_strip = f'<div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12px;margin-bottom:4px;opacity:.92;">{"".join(meta_bits)}</div>'
 
-    attn_cards = "".join(
-        f'<div class="bv-attn-item"><span class="bv-attn-num">{idx:02d}</span><span>{highlight_conclusion_html(pt)}</span></div>'
-        for idx, pt in enumerate(attn_points, start=1)
-    )
+    attn_html = ""
+    if attn_points:
+        attn_cards = "".join(
+            f'<div class="bv-attn-item"><span class="bv-attn-num">{idx:02d}</span><span>{highlight_conclusion_html(pt)}</span></div>'
+            for idx, pt in enumerate(attn_points, start=1)
+        )
+        attn_html = (
+            '<div class="bv-cal-attn">'
+            '<div class="bv-cal-k">需要注意的点</div>'
+            f'<div class="bv-attn-grid">{attn_cards}</div>'
+            '</div>'
+        )
     return (
         '<div class="bv-wrap bv-bento-caliber">'
         f'{meta_strip}'
@@ -497,10 +509,7 @@ def render_caliber_bento_html(
         f'<div class="bv-cal-box"><div class="bv-cal-k">数据范围</div><div class="bv-cal-v">{highlight_conclusion_html(data_scope)}</div></div>'
         f'<div class="bv-cal-box ref"><div class="bv-cal-k">参考依据</div><div class="bv-cal-v">{highlight_conclusion_html(ref_basis)}</div></div>'
         '</div>'
-        '<div class="bv-cal-attn">'
-        '<div class="bv-cal-k">需要注意的点</div>'
-        f'<div class="bv-attn-grid">{attn_cards}</div>'
-        '</div>'
+        f'{attn_html}'
         '</div>'
     )
 
@@ -594,7 +603,7 @@ def _render_play_cards(priority_cards: Sequence[Mapping[str, Any]]) -> str:
             '<div class="bv-play-body">'
             f'<div class="bv-play-ev"><strong>需求动因与证据链：</strong>{highlight_conclusion_html(c.get("需求动因与证据链") or "-")}</div>'
             f'<div class="bv-play-act">▸ <strong>跟进建议：</strong>{highlight_conclusion_html(c.get("AI 切入策略与建议") or "-")}</div>'
-            f'<div class="bv-play-risk"><strong>风险与排雷提示：</strong>{highlight_conclusion_html(c.get("风险与排雷提示") or "-")}</div>'
+            f'<div class="bv-play-risk"><strong>注意事项：</strong>{highlight_conclusion_html(c.get("风险与排雷提示") or "-")}</div>'
             '</div>'
             '</article>'
         )
@@ -657,7 +666,7 @@ def render_ai_opportunity_html(
         '<div class="bv-purify">'
         '<div class="bv-purify-head">'
         f'<span style="color:#15803d;">有效可跟进信号：{good_total} 项（约 {good_pct:.1f}%）</span>'
-        f'<span style="color:#b45309;">已拦截失真预测 / 过期直采：{bad_total} 项（约 {bad_pct:.1f}%）</span>'
+        f'<span style="color:#b45309;">已排除异常预测 / 过期直采：{bad_total} 项（约 {bad_pct:.1f}%）</span>'
         '</div>'
         '<div class="bv-purify-bar">'
         f'<div class="bv-purify-good" style="width:{max(3.0 if good_total else 0.0, good_pct):.1f}%;"></div>'
@@ -670,8 +679,8 @@ def render_ai_opportunity_html(
         '<div class="bv-funnel">'
         f'<div class="bv-fcard info"><div class="bv-flbl">拟建前置项目</div><div class="bv-fval">{len(planned)} 项</div><div class="bv-fsub">3–9个月前置切入窗口</div></div>'
         f'<div class="bv-fcard ok"><div class="bv-flbl">在期有效直采</div><div class="bv-fval">{len(active_pur)} 条</div><div class="bv-fsub">已隔离过期参考 {len(exp_pur)} 条</div></div>'
-        f'<div class="bv-fcard info"><div class="bv-flbl">经排雷可信复购</div><div class="bv-fval">{len(valid_pot)} 家</div><div class="bv-fsub">已拦截异常周期 {len(dist_pot)} 家</div></div>'
-        f'<div class="bv-fcard {"danger" if bad_total > 0 else "ok"}"><div class="bv-flbl">排雷拦截总数</div><div class="bv-fval">{bad_total} 条</div><div class="bv-fsub">防止销售跟进伪周期/失效线索</div></div>'
+        f'<div class="bv-fcard info"><div class="bv-flbl">经核查可用复购</div><div class="bv-fval">{len(valid_pot)} 家</div><div class="bv-fsub">已拦截异常周期 {len(dist_pot)} 家</div></div>'
+        f'<div class="bv-fcard {"danger" if bad_total > 0 else "ok"}"><div class="bv-flbl">排除的异常记录</div><div class="bv-fval">{bad_total} 条</div><div class="bv-fsub">防止销售跟进伪周期/失效线索</div></div>'
         '</div>'
     )
 
@@ -681,23 +690,23 @@ def render_ai_opportunity_html(
         f'<span class="bv-ai-pill">{_esc(ai_opp.get("analysis_mode") or "多维规则评估（已核查）")}</span>'
         f'<span style="font-size:11.5px;opacity:.85;">融合：双侧画像 + 拟建审批 + 在期直采 + 去噪周期复购</span>'
         '</div>'
-        f'<div class="bv-ai-exec">{highlight_conclusion_html(ai_opp.get("executive_judgment") or "已完成多维标讯机会筛选与异常周期排雷。")}</div>'
+        f'<div class="bv-ai-exec">{highlight_conclusion_html(ai_opp.get("executive_judgment") or "已完成多维标讯机会筛选与采购周期核查。")}</div>'
         f'{funnel_cards}{purify_bar_html}'
         '</div>'
     )
 
     warn_html = (
-        '<div class="bv-warn-box"><strong>异常与重复数据排雷警示：</strong><ul>'
+        '<div class="bv-warn-box"><strong>异常与重复数据异常记录说明：</strong><ul>'
         + "".join(f"<li>{highlight_conclusion_html(w)}</li>" for w in warnings)
         + '</ul></div>'
     ) if warnings else ""
 
     opp_legend_html = (
         '<div class="bv-note"><strong>分级与可信度注释：</strong>'
-        '<strong>P0（立即跟进/前置卡位）</strong>＝在期有效直采或领先招标 3–9 个月的拟建前置项目，建议优先介入；'
-        '<strong>P1（重点推进/切入）</strong>＝经排雷验证的稳健周期甲方或双侧画像拆解的高频核心品目/生态切入点；'
-        '<strong>P2（生态协同）</strong>＝中长期储备与培育方向。'
-        '<strong>5 点可信度仪表</strong>综合核查样本跨度、发标间隔均衡度、同日重复与时效性；<strong>低可信</strong>线索自动隔离至“排雷清单”以防误判。</div>'
+        '<strong>P0（立即跟进/跟踪立项进度）</strong>＝在期有效直采或领先招标 3–9 个月的拟建前置项目，建议优先介入；'
+        '<strong>P1（重点跟进）</strong>＝有规律采购记录的单位或招标和中标记录中识别的高频核心品目/配套需求；'
+        '<strong>P2（后续关注）</strong>＝中长期储备与培育方向。'
+        '<strong>5 点可信度仪表</strong>综合核查样本跨度、发标间隔均衡度、同日重复与时效性；<strong>低可信</strong>线索自动隔离至“异常清单”以防误判。</div>'
     )
 
     # 2. Priority Play Cards
@@ -707,7 +716,7 @@ def render_ai_opportunity_html(
     if variant == "report":
         trap_block = (
             '<div style="margin-top:10px;"><div style="font-size:13px;font-weight:800;color:#991b1b;margin-bottom:6px;">'
-            f'异常与失真预测排雷清单（已拦截 {len(rejected_rows)} 条）</div>{_render_trap_cards(rejected_rows)}</div>'
+            f'未纳入估算的异常记录（已拦截 {len(rejected_rows)} 条）</div>{_render_trap_cards(rejected_rows)}</div>'
             if rejected_rows else ""
         )
         return f'<div class="bv-wrap">{hero_html}{warn_html}{opp_legend_html}{plays_html}{trap_block}</div>'
@@ -720,7 +729,7 @@ def render_ai_opportunity_html(
         f'<button type="button" class="bv-tab-btn" data-opp-tab="plays">分级潜在商机 ({len(prio_cards)})</button>'
         + (f'<button type="button" class="bv-tab-btn" data-opp-tab="repeat">定期复购潜在商机池 ({len(valid_pot)})</button>' if pot_on else "")
         + (f'<button type="button" class="bv-tab-btn" data-opp-tab="purchase">企业直采线索 ({len(active_pur)}/{len(purchases)})</button>' if pur_on else "")
-        + (f'<button type="button" class="bv-tab-btn" data-opp-tab="traps">异常排雷清单 ({len(rejected_rows)})</button>' if rejected_rows else "")
+        + (f'<button type="button" class="bv-tab-btn" data-opp-tab="traps">异常记录清单 ({len(rejected_rows)})</button>' if rejected_rows else "")
         + '</div>'
         '<div style="display:flex;gap:5px;flex-wrap:wrap;" id="bvPrioFilters">'
         '<button type="button" class="bv-prio-btn active" data-prio-filter="ALL">全部优先级</button>'
@@ -763,13 +772,13 @@ def render_ai_opportunity_html(
             repeat_inner = f'<div class="bv-cycle-grid">{"".join(rcards)}</div>'
         else:
             tip = (
-                f"原始返回 {len(dist_pot)} 条周期预测均触发重复公告或异常超短周期预警，已移入下方排雷清单，当前无高可信周期复购线索。"
+                f"原始返回 {len(dist_pot)} 条周期预测均触发重复公告或异常超短周期预警，已移入下方异常清单，当前无高可信周期复购线索。"
                 if dist_pot else "已按当前口径检索，暂未命中高相关周期性复购甲方记录。"
             )
             repeat_inner = f'<div class="empty-tip">{_esc(tip)}</div>'
         repeat_panel = (
             '<div class="bv-opp-pane" data-opp-pane="repeat">'
-            f'<div class="panel-title" style="margin-top:8px;">定期复购潜在商机池 — 经排雷有效线索（{len(valid_pot)} 条）</div>'
+            f'<div class="panel-title" style="margin-top:8px;">定期复购潜在商机池 — 已核查采购记录（{len(valid_pot)} 条）</div>'
             f'{repeat_inner}'
             '</div>'
         )
@@ -812,7 +821,7 @@ def render_ai_opportunity_html(
 
     trap_panel = (
         '<div class="bv-opp-pane" data-opp-pane="traps">'
-        f'<div class="panel-title" style="margin-top:12px;"><span>异常与失真预测排雷清单（已拦截 {len(rejected_rows)} 条）</span>'
+        f'<div class="panel-title" style="margin-top:12px;"><span>未纳入估算的异常记录（已拦截 {len(rejected_rows)} 条）</span>'
         '<span class="badge" style="background:#fee2e2;color:#991b1b;">已自动降级 · 防误导</span></div>'
         f'{_render_trap_cards(rejected_rows)}'
         '</div>'
@@ -837,7 +846,7 @@ def render_ai_opportunity_markdown(opp_model: Mapping[str, Any]) -> str:
     if ai_opp.get("executive_judgment"):
         lines.append(f"> **商机综合研判**：{highlight_conclusion_markdown(ai_opp['executive_judgment'])}\n")
     for w in (ai_opp.get("data_distortion_warnings") or []):
-        lines.append(f"- **排雷警示**：{highlight_conclusion_markdown(w)}")
+        lines.append(f"- **异常记录说明**：{highlight_conclusion_markdown(w)}")
     cards = [c for c in (ai_opp.get("priority_opportunities") or []) if isinstance(c, Mapping)]
     if cards:
         lines.append("\n| 优先级 | 机会主题 | 目标对象 | 可信度 | 需求动因与证据链 | 跟进建议 | 风险提示 |")
@@ -849,7 +858,7 @@ def render_ai_opportunity_markdown(opp_model: Mapping[str, Any]) -> str:
             lines.append("| " + " | ".join(vals) + " |")
     traps = [r for r in (ai_opp.get("rejected_or_downgraded") or []) if isinstance(r, Mapping)]
     if traps:
-        lines.append("\n#### 异常与失真预测排雷清单\n")
+        lines.append("\n#### 未纳入估算的异常记录\n")
         lines.append("| 目标主体/标题 | 来源 | 原始预测 | 异常与失真原因 | 处理结论 |")
         lines.append("| --- | --- | --- | --- | --- |")
         for t in traps:
@@ -1042,11 +1051,11 @@ BIDDING_GLOSSARY: List[tuple[str, str]] = [
     ),
     (
         "P0 / P1 / P2 潜在机会分级",
-        "P0（立即跟进/前置卡位）：在期有效直采或领先发标 3–9 个月的拟建前置项目；P1（重点推进/切入）：经排雷验证的稳健周期甲方，或由招/中标双画像拆解的核心采购品目与生态分包机会；P2（生态协同）：中长期客户储备方向。",
+        "P0（立即跟进/跟踪立项进度）：在期有效直采或领先发标 3–9 个月的拟建前置项目；P1（重点跟进）：有规律采购记录的单位，或由招标和中标记录中识别的核心采购品目与分包机会；P2（后续关注）：中长期客户储备方向。",
     ),
     (
-        "可信度评级（5 点仪表）与排雷清单",
-        "结合样本历史次数、近 3 次发标间隔均衡度、是否存在同日重复发标及报名时效综合评估。“低可信（疑似异常/重复干扰）”与已超截止日的历史直采会自动移入“异常与失真预测排雷清单”，避免基于伪高频或失效线索误判。",
+        "可信度分级和异常记录",
+        "结合样本历史次数、近 3 次发标间隔均衡度、是否存在同日重复发标及报名时效综合评估。“低可信（疑似异常/重复干扰）”与已超截止日的历史直采会自动移入“未纳入估算的异常记录”，避免基于伪高频或失效线索误判。",
     ),
     (
         "占甲方样本比与“单次中标样本”",
@@ -1055,6 +1064,10 @@ BIDDING_GLOSSARY: List[tuple[str, str]] = [
     (
         "标讯域内取证、股权关联核查与条例第34条",
         "域内取证聚焦标讯自身规律（多次中标黏性、甲方×代理×中标方铁三角、截标窗口与门槛贴边）；工商股权关联核查向上追溯 1–4 级股权与高管关系。“同集团关联单位同标”须对照《招标投标法实施条例》第34条区分合规联合体与禁投情形，不作违规定性。",
+    ),
+    (
+        "当前/近期风险 vs 历史风险",
+        "司法公开接口返回累计执行与涉诉记录且不含结案移除状态；本报告按立案/发布日期严格区分「当前/近12个月风险」（含当前工商经营异常/非正常存续及近12个月内新增被执行、失信、限高）与「历史风险（12个月前）」，避免将多年前已结案记录误判为当前风险。",
     ),
     (
         "空值符号约定（“-” vs “0”）",

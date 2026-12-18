@@ -684,8 +684,8 @@ def build_formal_caliber_spec(
     attention_list = [
         "公开性边界：数据覆盖公开公示的招投标与采购记录；非公开邀请招标、单一来源线下议价及涉密项目不在公开平台公示范围内，公开公告亦存在一定发布时滞。",
         "金额与空值口径：金额汇总基于已披露预算/中标价的公告计算，用于刻画单笔体量分布与披露规模；未披露字段标注为“-”，经核查确认的零值标注为“0”。",
-        "重复与多阶段公告：同一项目常伴随跨平台转载、更正变更及多阶段公示，系统已自动去重并拦截异常周期信号；商务推进前建议结合客户最新预算节奏复核。",
-        "适用场景：报告结论服务于商务机会研判、供应链评估与合规风险初筛；关联线索按公开股权及招采事实客观呈现，涉及合规事项请结合招投标原件与法规条款进一步核验。",
+        "重复与多阶段公告：同一项目常伴随跨平台转载、更正变更及多阶段公示，已剔除重复公告和异常周期记录；商务推进前建议结合客户最新预算节奏复核。",
+        "适用场景：报告结论服务于采购机会评估、供应链评估与合规风险初筛；关联线索按公开股权及招采事实客观呈现，涉及合规事项请结合招投标原件与法规条款进一步核验。",
     ]
     if has_truncation:
         attention_list.insert(
@@ -790,7 +790,7 @@ def build_ai_opportunity_analysis(
             "信号来源": "在期企业直采（时效核验有效）",
             "可信度": "高可信",
             "需求动因与证据链": f"明确采购产品「{ap.get('products', '-')}」，数量 {ap.get('quantity', '-')}，当前截止状态：{ap.get('end_date', '-')}。",
-            "AI 切入策略与建议": "直采询比价决策链条短，建议 48 小时内核对交付地区与规格参数，快速提交标准化报价单与现货/交期承诺。",
+            "AI 切入策略与建议": "报价前先与采购方确认规格、数量、交货地点及截止时间，再核实库存和交期。",
             "风险与排雷提示": "报价前确认采购方主体资质及账期条件，核实是否已提前锁定备选供应商。",
         })
 
@@ -802,13 +802,13 @@ def build_ai_opportunity_analysis(
         dev_list = list(dict.fromkeys(str(p.get("devices") or "").strip() for p in planned_projects if p.get("devices") not in (None, "", "-")))
         dev_txt = f"；明确涉及待采设备：{'、'.join(dev_list[:2])[:45]}" if dev_list else ""
         priority_cards.append({
-            "优先级": "P0 前置卡位",
+            "优先级": "P0 跟踪立项进度",
             "机会主题": f"拟建审批前置采购窗口（共 {len(planned_projects)} 项）",
             "目标对象": f"{subject_name}（{top_pp.get('region', '-')}等建设地）",
             "信号来源": "拟建项目审批前置信号（领先招标 3–9 个月）",
             "可信度": "高可信",
             "需求动因与证据链": f"监测到「{pp_titles}」等拟建/审批项目{dev_txt}，处于招标技术规格书编制前的关键前置期。",
-            "AI 切入策略与建议": "拟建阶段切入竞争壁垒最高、价格战最轻；建议提前对接项目业主技术部门或设计院，开展方案交流并推动核心参数入围技术规格书。",
+            "AI 切入策略与建议": "项目仍处于拟建阶段。先查阅立项与审批文件，再向业主确认建设进度、采购范围和预计招标时间。",
             "风险与排雷提示": "拟建审批可能存在多轮备案与建设延期，需跟踪环评/施工许可节点确认实际发标时间。",
         })
 
@@ -827,7 +827,7 @@ def build_ai_opportunity_analysis(
             "信号来源": str(vp.get("source_tag") or "周期复购"),
             "可信度": str(vp.get("credibility") or "中可信"),
             "需求动因与证据链": (
-                f"经异常与重复公告排雷后，该甲方保持 {vp.get('cycle_label', '-')} 采购节奏（历史 {vp.get('bidding_count', '-')} 次，"
+                f"剔除异常和重复公告后，该甲方保持 {vp.get('cycle_label', '-')} 采购节奏（历史 {vp.get('bidding_count', '-')} 次，"
                 f"近 3 次：{vp.get('recent_3_dates', '-')}），推算下轮窗口约 {vp.get('next_purchase_date', '-')}，最近披露规模 {vp.get('latest_amount', '-')}。"
             ),
             "AI 切入策略与建议": (
@@ -875,7 +875,7 @@ def build_ai_opportunity_analysis(
             "信号来源": "中标画像（乙方业务版图拆解）",
             "可信度": "高可信（基于全量中标统计）",
             "需求动因与证据链": f"中标画像显示企业在「{top_regs}」的「{top_wins}」具备显著交付优势，大额中标后通常会衍生子系统采购、本地化施工/维保及二期扩容需求。",
-            "AI 切入策略与建议": "若属上游器件/分包伙伴，可在其中标公示后 15–30 天内切入项目履约配套采购；若属同业竞对，建议避开其核心大本营正面硬拼，转向其覆盖薄弱区域或新兴细分场景突破。",
+            "AI 切入策略与建议": "如有配套供货需求，可联系中标方核实分包条件和供货时间。同类供应商可按地区和品类比较中标分布。",
             "风险与排雷提示": "若涉及工商股权核查提示的集团内关联单位中标项目，外部供应商直接替代空间有限，需优先评估市场化外部甲方。",
         })
 
@@ -883,14 +883,14 @@ def build_ai_opportunity_analysis(
     j_parts: List[str] = []
     if distorted_potentials or expired_purchases:
         j_parts.append(
-            f"经异常与重复数据排雷，本次共拦截 {len(distorted_potentials)} 条失真周期预测"
+            f"核查异常和重复记录后，本次排除 {len(distorted_potentials)} 条依据不足的周期估计"
             + (f"与 {len(expired_purchases)} 条已过期直采线索" if expired_purchases else "")
             + "，有效避免因同日多标段或陈旧公告引发的误判。"
         )
     if valid_potentials or active_purchases or planned_projects:
         j_parts.append(
             f"当前筛选出实质可跟进信号：拟建前置项目 {len(planned_projects)} 项、有效在期直采 {len(active_purchases)} 条、"
-            f"经排雷可信的周期复购甲方 {len(valid_potentials)} 家。"
+            f"可估算复购周期的采购方 {len(valid_potentials)} 家。"
         )
     else:
         j_parts.append("外部周期复购池与在期直采线索中暂未命中高可信近期直接商机，商业切入应以目标企业自身的招标画像需求、拟建项目前置窗口与中标生态配套为主轴。")
