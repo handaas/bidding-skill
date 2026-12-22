@@ -28,28 +28,28 @@
 
 复制最接近的问法，换成您的信息即可。点击文件名查看成品，或浏览[全部示例](examples/README.md)。
 
-### 拜访客户前，哪些采购项目还来得及跟进？
+### 场景一：拜访客户前，哪些采购项目还来得及跟进？
 
 > 下周要拜访中国建筑第八工程局有限公司。请分开列出它采购和承接的项目。哪些采购还在公告期？有哪些拟建项目，哪些品类过去反复采购过？
 
 **您会得到**：区分拟建、在期采购和已截止项目的跟进表。可先对照原公告确认截止时间，再根据采购间隔安排回访。  
 **交付文件**：[HTML 交互看板](examples/bid_cscec8/标讯机会决策看板_中国建筑第八工程局有限公司.html) · [Word 专报](examples/bid_cscec8/招投标商机与合规取证专报_中国建筑第八工程局有限公司.docx) · [Excel 台账](examples/bid_cscec8/招投标商机跟进台账_中国建筑第八工程局有限公司.xlsx) · [JSON 数据](examples/bid_cscec8/data.json) ｜ [企业标讯机会 · 示例说明](examples/bid_cscec8/README.md)
 
-### 准备进入新市场，哪些单位在买，项目有多大？
+### 场景二：准备进入新市场，哪些单位在买，项目有多大？
 
 > 我们做机房配套，想进入智算中心市场。请按月看近 12 个月的招采变化，哪些单位采购较多，项目通常多大，哪些供应商经常中标？
 
 **您会得到**：月度公告走势、四档项目金额分布，以及近期样本中的采购方和中标企业名单，便于选择先接触的客户和项目规模。  
 **交付文件**：[HTML 交互看板](examples/bid_market_aicenter/细分市场招采情况看板_智算中心.html) · [Word 专报](examples/bid_market_aicenter/细分市场招采情况专报_智算中心.docx) · [Excel 台账](examples/bid_market_aicenter/细分市场招采台账_智算中心.xlsx) · [JSON 数据](examples/bid_market_aicenter/data.json) ｜ [细分赛道格局 · 示例说明](examples/bid_market_aicenter/README.md)
 
-### 研究竞争对手，谁更常拿大单？双方服务过哪些相同客户？
+### 场景三：研究竞争对手，谁更常拿大单？双方服务过哪些相同客户？
 
 > 对比迈瑞医疗和联影医疗的中标走势、百万元以上项目占比和优势省份。只用已确认中标的记录找共同采购医院，排除代理机构。
 
 **您会得到**：Word 专报对照大单占比和优势省份，Excel 台账列出共同客户、仅一方出现的客户和待核公告。此场景不含交互看板。  
 **交付文件**：[Word 专报](examples/bid_compare_mindray_uih/竞品中标横向对标专报_迈瑞_vs_联影.docx) · [Excel 台账](examples/bid_compare_mindray_uih/竞品中标对标台账_迈瑞_vs_联影.xlsx) · [JSON 数据](examples/bid_compare_mindray_uih/data.json) ｜ [多竞品中标对标 · 示例说明](examples/bid_compare_mindray_uih/README.md)
 
-### 做招采内审，哪些供应商关系值得复核？
+### 场景四：做招采内审，哪些供应商关系值得复核？
 
 > 请核查国网江苏省电力有限公司的招采公告。哪些供应商多次中标？同一项目里有没有股东或高管重合的单位？再查近期执行和失信记录。
 
