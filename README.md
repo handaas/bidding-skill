@@ -110,24 +110,26 @@ python3 bidding-skill/scripts/verify_gate.py --dir <输出目录>
 
 **HTML 阅读顺序**　企业标讯先列拟建项目和仍在公告期内的采购线索，复购只计已核实记录。细分市场先交代统计期和标讯总量，金额分布注明有可比金额的项目范围。中标企业集中度与全市场统计分开解读。
 
-默认不再产出独立 `.md` 或 `.pdf` 文件，各场景严格按以下矩阵交付：
+默认不再产出独立 `.md` 或 `.pdf` 文件，各场景严格按以下矩阵交付；示例成品已同步整理在 [examples/README.md](examples/README.md)，点击右侧链接可直接快速查看：
 
-| 场景模式 | 交互 HTML 看板 | Word 可编辑专报 | Excel 台账 | 结构化数据 |
-| --- | --- | --- | --- | --- |
-| 企业标讯机会（`opportunity` / 默认） | `标讯机会决策看板_<主体>.html` | `招投标商机与合规取证专报_<主体>.docx` | `招投标商机跟进台账_<主体>.xlsx` (5–7 Sheet) | `data.json` |
-| 细分赛道格局（`market`） | `细分市场招采情况看板_<主体>.html` | `细分市场招采情况专报_<主体>.docx` | `细分市场招采台账_<主体>.xlsx` (5 Sheet) | `data.json` |
-| 多竞品对标（`compare`） | *不输出* | `竞品中标横向对标专报_<主体>.docx` | `竞品中标对标台账_<主体>.xlsx` (5 Sheet) | `data.json` |
-| 招采合规专项（`compliance`） | *不输出* | `招采合规与疑似围串标专报_<主体>.docx` | `招采合规取证核查台账_<主体>.xlsx` (6 Sheet) | `data.json` |
+| 场景模式 | 交互 HTML 看板 | Word 可编辑专报 | Excel 台账 | 结构化数据 | 快速查看示例 |
+| --- | --- | --- | --- | --- | --- |
+| 企业标讯机会（`opportunity` / 默认） | `标讯机会决策看板_<主体>.html` | `招投标商机与合规取证专报_<主体>.docx` | `招投标商机跟进台账_<主体>.xlsx` (7 Sheet) | `data.json` | [HTML](examples/bid_cscec8/标讯机会决策看板_中国建筑第八工程局有限公司.html) · [Word](examples/bid_cscec8/招投标商机与合规取证专报_中国建筑第八工程局有限公司.docx) · [Excel](examples/bid_cscec8/招投标商机跟进台账_中国建筑第八工程局有限公司.xlsx) · [JSON](examples/bid_cscec8/data.json) · [说明](examples/bid_cscec8/README.md) |
+| 细分赛道格局（`market`） | `细分市场招采情况看板_<主体>.html` | `细分市场招采情况专报_<主体>.docx` | `细分市场招采台账_<主体>.xlsx` (6 Sheet) | `data.json` | [HTML](examples/bid_market_aicenter/细分市场招采情况看板_智算中心.html) · [Word](examples/bid_market_aicenter/细分市场招采情况专报_智算中心.docx) · [Excel](examples/bid_market_aicenter/细分市场招采台账_智算中心.xlsx) · [JSON](examples/bid_market_aicenter/data.json) · [说明](examples/bid_market_aicenter/README.md) |
+| 多竞品对标（`compare`） | *不输出* | `竞品中标横向对标专报_<主体>.docx` | `竞品中标对标台账_<主体>.xlsx` (6 Sheet) | `data.json` | [Word](examples/bid_compare_mindray_uih/竞品中标横向对标专报_迈瑞_vs_联影.docx) · [Excel](examples/bid_compare_mindray_uih/竞品中标对标台账_迈瑞_vs_联影.xlsx) · [JSON](examples/bid_compare_mindray_uih/data.json) · [说明](examples/bid_compare_mindray_uih/README.md) |
+| 招采合规专项（`compliance`） | *不输出* | `招采合规与疑似围串标专报_<主体>.docx` | `招采合规取证核查台账_<主体>.xlsx` (6 Sheet) | `data.json` | [Word](examples/bid_compliance_sgcc_js/招采合规与疑似围串标专报_国网江苏省电力有限公司.docx) · [Excel](examples/bid_compliance_sgcc_js/招采合规取证核查台账_国网江苏省电力有限公司.xlsx) · [JSON](examples/bid_compliance_sgcc_js/data.json) · [说明](examples/bid_compliance_sgcc_js/README.md) |
 
 ## 目录结构与延伸阅读
 
 ```text
 bidding-skill/
 ├── README.md                      # 安装、配置与使用指南
+├── PRODUCT_README.md              # 面向业务用户的产品介绍与场景说明
 ├── SKILL.md                       # 智能体使用契约、场景路由与写作规范
 ├── requirements.txt               # 本 Skill 独立运行依赖
 ├── agents/openai.yaml             # 智能体元数据定义
 ├── assets/config.example.json     # 脱敏示例配置
+├── examples/                      # 四大业务场景示例交付物与说明（见 examples/README.md）
 ├── references/
 │   ├── deliverable-spec.md        # 交付物规范与数据口径
 │   └── mcp-tools-reference.md     # MCP 工具参考 — bidding-mcp-server
@@ -142,5 +144,7 @@ bidding-skill/
 ```
 
 - [使用流程、意图路由与执行契约（SKILL.md）](SKILL.md)
+- [产品介绍与业务场景说明（PRODUCT_README.md）](PRODUCT_README.md)
+- [四大业务场景示例交付物总览（examples/README.md）](examples/README.md)
 - [`bidding-skill` 交付物规范与数据口径](references/deliverable-spec.md)
 - [MCP 工具参考 — bidding-mcp-server](references/mcp-tools-reference.md)

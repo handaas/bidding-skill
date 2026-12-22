@@ -1,103 +1,97 @@
 {
   "skill": "bidding-skill",
-  "kind": "verified_positive_examples",
-  "run_id": "live-replaced-20261027",
-  "source_manifest": "../test-records/scenarios-20261027.json",
+  "kind": "latest_finalized_examples",
+  "source_collected_date": "2026-12-08",
+  "note": "与项目 README、PRODUCT_README 中的四大业务场景完全一一对应；早期历史验收归档保留在本地 test-records/。",
   "scenarios": [
     {
-      "id": "01-contractor-bid-profile",
-      "title": "施工总包企业招投标全景",
-      "user_request": "请分析中国建筑第八工程局有限公司近年的中标、招标、采购参与和拟建项目情况。",
-      "purpose": "供应商准入与竞争态势评估",
+      "id": "bid_cscec8",
+      "mode": "opportunity",
+      "mode_label": "企业标讯机会",
+      "title": "中国建筑第八工程局有限公司 · 标讯机会决策分析",
+      "subject": "中国建筑第八工程局有限公司",
+      "collected_at": "2026-12-08",
       "args": [
         "--enterprise",
         "中国建筑第八工程局有限公司",
-        "--page-size",
-        "10",
-        "--planned-page-size",
-        "8"
-      ],
-      "expected_checks": [
-        "企业模式且主体名称完整",
-        "中标、招标、采购、参与明细和拟建章节按实际返回展示",
-        "金额、地区与时间趋势口径可追溯",
-        "报告不展示空表或内部字段"
-      ],
-      "limitations": [
-        "第一页样本不能代表全部历史项目",
-        "拟建项目是线索，不等同于已立项或已授标"
-      ]
-    },
-    {
-      "id": "02-ict-bid-profile",
-      "title": "ICT 企业政企标讯画像",
-      "user_request": "请查看华为技术有限公司的招投标参与、主要标的和区域分布。",
-      "purpose": "政企业务机会与客户结构判断",
-      "args": [
-        "--enterprise",
-        "华为技术有限公司",
-        "--page-size",
-        "10",
-        "--planned-page-size",
+        "--max-pages",
         "5"
       ],
-      "expected_checks": [
-        "主体按企业名称查询",
-        "中标与招标统计同明细口径分开呈现",
-        "检查主要区域、标的及金额是否有证据",
-        "无数据维度不得补零"
-      ],
-      "limitations": [
-        "公开标讯不覆盖全部商业合同",
-        "命中名称相近主体时需核对公告中的参与方"
+      "deliverables": [
+        "标讯机会决策看板_中国建筑第八工程局有限公司.html",
+        "招投标商机与合规取证专报_中国建筑第八工程局有限公司.docx",
+        "招投标商机跟进台账_中国建筑第八工程局有限公司.xlsx",
+        "data.json"
       ]
     },
     {
-      "id": "09-renewable-announcement-monitor",
-      "title": "新能源招投标公告机会监测",
-      "user_request": "请检索包含“新能源”的招投标公告，列出每条公告的标题和发布时间，并按实际可用字段补充公告类型或地区，用于项目机会初筛；不要根据缺失金额判断项目规模。",
-      "purpose": "以同一公告记录中的标题与发布时间形成新能源项目机会清单。",
+      "id": "bid_market_aicenter",
+      "mode": "market",
+      "mode_label": "细分赛道格局",
+      "title": "智算中心 · 细分赛道招采景气与竞争格局分析",
+      "subject": "智算中心",
+      "collected_at": "2026-12-08",
       "args": [
+        "--mode",
+        "market",
         "--search",
-        "新能源",
-        "--search-mode",
-        "全文匹配",
+        "智算中心",
         "--page-size",
-        "10"
+        "50",
+        "--max-pages",
+        "6"
       ],
-      "expected_checks": [
-        "检索调用必须成功并返回非空公告记录",
-        "至少一条同一公告记录须同时具有非空标题和实际发布时间",
-        "公告类型或地区仅在上游实际返回时补充展示，不得作为默认存在字段",
-        "报告只能形成公告机会清单，不得因金额缺失推断项目规模，且总命中量与当前页记录分开呈现"
-      ],
-      "limitations": [
-        "关键词命中不等于项目属于新能源主业，仍需阅读公告正文",
-        "当前页样本不代表全部命中，缺失金额不能解释为零金额"
+      "deliverables": [
+        "细分市场招采情况看板_智算中心.html",
+        "细分市场招采情况专报_智算中心.docx",
+        "细分市场招采台账_智算中心.xlsx",
+        "data.json"
       ]
     },
     {
-      "id": "10-ict-planned-project-pipeline",
-      "title": "ICT 企业拟建项目线索管道",
-      "user_request": "请基于华为技术有限公司的公开数据，单独整理拟建项目线索和招投标参与公告，区分两种数据口径，供政企业务团队排查潜在项目。",
-      "purpose": "把拟建项目与招投标参与公告分层形成可复核线索管道。",
+      "id": "bid_compare_mindray_uih",
+      "mode": "compare",
+      "mode_label": "多竞品中标对标",
+      "title": "迈瑞 vs 联影 · 竞品中标横向对标分析",
+      "subject": "深圳迈瑞生物医疗电子股份有限公司 vs 上海联影医疗科技股份有限公司",
+      "collected_at": "2026-12-08",
       "args": [
-        "--enterprise",
-        "华为技术有限公司",
+        "--compare",
+        "深圳迈瑞生物医疗电子股份有限公司,上海联影医疗科技股份有限公司",
         "--page-size",
-        "5",
-        "--planned-page-size",
-        "10"
+        "50",
+        "--max-pages",
+        "8"
       ],
-      "expected_checks": [
-        "拟建项目调用必须成功并返回非空项目记录",
-        "招投标参与明细调用必须成功并返回非空公告记录",
-        "拟建项目与参与公告分别展示各自实际项目名或标题及可用时间/地区字段",
-        "不得把拟建线索表述为已立项、已采购或已授标"
+      "deliverables": [
+        "竞品中标横向对标专报_迈瑞_vs_联影.docx",
+        "竞品中标对标台账_迈瑞_vs_联影.xlsx",
+        "data.json"
+      ]
+    },
+    {
+      "id": "bid_compliance_sgcc_js",
+      "mode": "compliance",
+      "mode_label": "招采合规核查",
+      "title": "国网江苏省电力有限公司 · 招采合规与关联风险专项核查",
+      "subject": "国网江苏省电力有限公司",
+      "collected_at": "2026-12-08",
+      "args": [
+        "--mode",
+        "compliance",
+        "--enterprise",
+        "国网江苏省电力有限公司",
+        "--page-size",
+        "50",
+        "--max-pages",
+        "6",
+        "--probe-top",
+        "15"
       ],
-      "limitations": [
-        "拟建项目为外部线索，可能重复、延期或取消",
-        "公开标讯不覆盖企业全部商业合同"
+      "deliverables": [
+        "招采合规与疑似围串标专报_国网江苏省电力有限公司.docx",
+        "招采合规取证核查台账_国网江苏省电力有限公司.xlsx",
+        "data.json"
       ]
     }
   ]
